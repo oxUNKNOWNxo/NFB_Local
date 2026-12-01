@@ -396,3 +396,6 @@
 "HIDE_FOR_YOU_TAB_DETAIL" = "ホームから「おすすめ」タブだけを削除し、「フォロー中」と固定したタイムラインは残します。設定変更後はXを再起動してください。";
 "EXPLORE_TRENDING_ONLY_TITLE" = "「トレンド」のみ表示";
 "EXPLORE_TRENDING_ONLY_DETAIL" = "検索バーと「トレンド」を残し、ほかの話題カテゴリを非表示にします。「トレンドを非表示」より優先されます。変更後はXを再起動してください。";
+
+"CONFIRM_TIMELINE_REFRESH_TITLE" = "タイムライン更新の確認";
+"CONFIRM_TIMELINE_REFRESH_DETAIL" = "タイムラインを更新する前に確認します。";
