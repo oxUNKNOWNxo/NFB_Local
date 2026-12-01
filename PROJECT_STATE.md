@@ -1,9 +1,20 @@
 # NFB_Local — PROJECT_STATE
 
-最終更新: 2026-11-22 (JST)
+最終更新: 2026-12-01 (JST)
 
 このファイルは、ChatGPTの別チャットや将来の自動更新作業へ `NFB_Local` の状態・設計判断・既知問題を引き継ぐための基準資料。
 作業開始時は、まずこのファイルと現在の `main` を確認すること。
+
+---
+
+
+## 0. 2026-12-01 自動同期Workflowの修復（アプリ版は7.3.12のまま）
+
+- 11月22日のWorkflow除外修正で、置換文字列の特殊記号により `sync-upstream-source.yml` のループ途中が分断され処理が重複した。11月23日以降、Actionsがジョブ開始前に失敗していた。これは権限・Actions利用枠の問題ではない。以前の正常なファイル（`81653be8c98fcae0ae73a767174ee40ecc7e9714`）を基準に復元し、保存後のファイルを再取得して重複なしを確認。
+- 修復commit `fb3bd5965c7c61a8815439c80a36f6e9cf346455`。公式 `.github/workflows/**` は元・先パスとも除外、stage後にも拒否。NUL区切りの変更一覧、未改変ファイルのGit checkout、gitlink対応、バイナリ競合時のローカル保持、rename/copyの要レビュー扱いを追加。
+- 実際の最新上流（`67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78`、52コミット、公式v7.4.0 / Twitter 12.46.1）で同期を検証した run `46612339805`。Fetch / Merge / Commit / Pushは成功。公式Workflow 4件は除外、`deps/CallessKit` はmode 160000のgitlinkで取得。control、日本語strings、AppLifecycle.h/.m の4件の正当な競合を保存して意図的にfailureとした。**Workflow構文エラーによる停止は解消。** 競合の解決、12.46.1のHomeセレクタ検査、新SDK/依存関係の確認、Package/Promoteは別途必要。
+- 競合解決Workflowも commit `13acb86dc3d72e1b985bac0472bc837f858513ea` で修復。旧ファイルパスでなく現行src全体を検査し、一覧の全テキスト競合について明示的にレビュー済みの場合に限り解決する。未確認/非テキスト競合は手動レビューが必要。Workflow変更拒否ガードを追加した。こちらの実ジョブ検証は未実施。
+- 上流公式Workflowは今後も取り込まない。ローカルCI変更は独立してレビューし、保存後に必ず読み直して実際のActions実行を確認する。ユーザー指定Public状態・既存の検証/Package/Promoteの保護を維持する。上流取り込み済みSHAは**まだ96ddcab55e58fa4d7f96224b0b2ee5ffe23a8ae4**、7.4.0は候補であり昇格完了までは更新済みとして記録しない。
 
 ---
 
