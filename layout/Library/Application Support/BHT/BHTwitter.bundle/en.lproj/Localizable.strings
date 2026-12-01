@@ -35,7 +35,7 @@
 "RESTORE_TAB_LABELS_TITLE" = "Tab labels";
 "RESTORE_TAB_LABELS_DETAIL" = "Show labels under icons in the tab bar.";
 "ENABLE_DIM_THEME_TITLE" = "Enable dim theme";
-"ENABLE_DIM_THEME_DETAIL" = "Restores the removed dim theme for Twitter. Requires dark mode to be enabled and a restart.";
+"ENABLE_DIM_THEME_DETAIL" = "Uses Twitter's removed dim theme instead of the black theme when dark mode is on.";
 "CUSTOM_FONTS_TITLE" = "Custom fonts";
 "CUSTOM_FONTS_DETAIL" = "Select a custom font for Twitter.";
 "REGULAR_FONTS_PICKER_OPTION_TITLE" = "Choose a font";
@@ -50,6 +50,8 @@
 "HIDE_WHO_TO_FOLLOW_DETAIL" = "Remove follow suggestions.";
 "HIDE_TIMELINE_PROMPTS_TITLE" = "No timeline prompts";
 "HIDE_TIMELINE_PROMPTS_DETAIL" = "Remove banners like 'Add contacts'.";
+"CONFIRM_TIMELINE_REFRESH_TITLE" = "Confirm timeline refresh";
+"CONFIRM_TIMELINE_REFRESH_DETAIL" = "Ask before refreshing your timeline.";
 "HIDE_VIDEOS_FOR_YOU_TITLE" = "Hide 'Videos for you'";
 "HIDE_VIDEOS_FOR_YOU_DETAIL" = "Hides the 'Videos for you' module in your timeline.";
 "HIDE_SPACES_TITLE" = "Hide the Spaces bar";
@@ -65,10 +67,18 @@
 "HIDE_TWEET_BUTTON_DETAIL" = "Removes the Tweet button from the navigation bar.";
 "HIDE_RETWEETS_TITLE" = "Hide retweets";
 "HIDE_RETWEETS_DETAIL" = "Hides retweets in your timeline.";
+"HIDE_AI_TWEETS_TITLE" = "Hide AI Tweets";
+"HIDE_AI_TWEETS_DETAIL" = "Hides Tweets that marked as \"Made with AI\" in your timeline.";
+"HIDE_PAID_TWEETS_TITLE" = "Hide paid Tweets";
+"HIDE_PAID_TWEETS_DETAIL" = "Hides Tweets that are marked as \"Paid Partnership\" in your timeline.";
 "HIDE_QUOTE_TWEETS_TITLE" = "Hide quote Tweets";
 "HIDE_QUOTE_TWEETS_DETAIL" = "Hides quote Tweets in your timeline.";
 "HIDE_VERIFIED_TWEETS_TITLE" = "Hide verified Tweets";
 "HIDE_VERIFIED_TWEETS_DETAIL" = "Hides Tweets from verified accounts in your timeline and replies, unless the author has replied to them in the same thread or you follow the account.";
+"HIDE_VIDEO_HISTORY_TITLE" = "Hide the History Videos tab";
+"HIDE_VIDEO_HISTORY_DETAIL" = "Removes the Videos tab from History after restarting the app.";
+"HIDE_ARTICLE_HISTORY_TITLE" = "Hide the History Articles tab";
+"HIDE_ARTICLE_HISTORY_DETAIL" = "Removes the Articles tab from History after restarting the app.";
 "RESTORE_REFRESH_SOUNDS_TITLE" = "Pull-to-refresh sounds";
 
 /* grok */
@@ -229,6 +239,8 @@
 "REPLY_IN_WEBVIEW_DETAIL" = "Disabled on X 12.33 because web replies can trigger X's anti-automation protection. Replies use the normal in-app composer.";
 "LIQUID_GLASS_TITLE" = "Enable Liquid Glass";
 "LIQUID_GLASS_DETAIL" = "Enables X's new Liquid Glass interface. This is an experimental redesign and may cause issues.";
+"VERTICAL_TAB_RAIL_TITLE" = "Vertical tab bar";
+"VERTICAL_TAB_RAIL_DETAIL" = "Moves the tab bar and post button into the vertical bar on the side of the screen. Requires X 12.46 or later.";
 
 /* web */
 
@@ -272,7 +284,10 @@
 "POST_INTERACTIONS_UNROUNDED_COUNTS_TITLE" = "Quotes: %lld  Retweets: %lld";
 "RESTORE_TWEET_LABELS_TITLE" = "Show Tweet source labels";
 "RESTORE_TWEET_LABELS_DETAIL" = "Shows what client Tweets were made from.";
+"LIQUID_GLASS_RESTART_ALERT_TITLE" = "Restart required";
 "LIQUID_GLASS_RESTART_ALERT_MESSAGE" = "The Liquid Glass redesign requires a restart to take effect.";
+"VERTICAL_TAB_RAIL_RESTART_ALERT_MESSAGE" = "The vertical tab bar requires a restart to take effect.";
+"LIQUID_GLASS_RESTART_ALERT_RESTART_BUTTON" = "Restart";
 "DEVELOPER_SECTION_HEADER_TITLE" = "Developers";
 "CUSTOM_FONTS_NAVIGATION_BUTTON_TITLE" = "Custom fonts";
 "CUSTOM_FONTS_MENU_TITLE" = "\nChoose a font";
@@ -299,9 +314,6 @@
 "CUSTOM_TAB_BAR_GRID_DETAIL" = "Tap a destination to add or remove it. Drag the bar below to reorder.";
 "CUSTOM_TAB_BAR_RESET_MESSAGE" = "Are you sure you'd like to restore the navigation bar to its default state?";
 "REFRESH_PILL_TEXT" = "posted";
-"DIM_THEME_RESTART_ALERT_TITLE" = "Restart required";
-"DIM_THEME_RESTART_ALERT_MESSAGE" = "The dim theme requires a restart to take effect.";
-"DIM_THEME_RESTART_ALERT_RESTART_BUTTON" = "Restart";
 "HIDE_QUICK_COMPOSE_TITLE" = "Hide Quick Compose";
 "HIDE_QUICK_COMPOSE_DETAIL" = "Removes the Quick Compose button from the navigation bar (only on Liquid Glass).";
 "MODERN_SETTINGS_PLACEHOLDER_TEXT" = "Nothing to see here - yet";

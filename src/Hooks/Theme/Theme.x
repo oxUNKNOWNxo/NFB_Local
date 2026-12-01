@@ -1,7 +1,5 @@
 #import "Theme.h"
-#import "../HookHelpers.h"
-
-static BOOL updatingTabIconColor = NO;
+#import "LiquidGlass.h"
 
 %hook TAEColorSettings
 
@@ -45,38 +43,10 @@ static BOOL updatingTabIconColor = NO;
 
 %end
 
-%hook XDSGlass
-
-- (void)layoutSubviews {
-    %orig;
-    BHTUpdateDimGlass((UIView*)self);
-}
-
-- (void)didMoveToWindow {
-    %orig;
-    BHTUpdateDimGlass((UIView*)self);
-}
-
-- (void)traitCollectionDidChange:(UITraitCollection*)previousTraits {
-    %orig;
-    BHTUpdateDimGlass((UIView*)self);
-}
-
-%end
-
 %hook CAGradientLayer
 
 - (void)setColors:(NSArray*)colors {
-    UIView* owner = (UIView*)self.superlayer.delegate;
-    Class fadeClass = NSClassFromString(@"_TtC13XDesignSystem18ScrollEdgeFadeView");
-    if (![owner isKindOfClass:fadeClass] || !BHTIsInsideScrollEdgeTreatment(owner) ||
-        !BHTDimThemeEnabled() ||
-        owner.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark) {
-        %orig;
-        return;
-    }
-
-    %orig(BHTDimScrollEdgeColors(colors, owner.traitCollection));
+    %orig(BHTThemeGradientColors(self, colors));
 }
 
 %end
@@ -95,6 +65,20 @@ static BOOL updatingTabIconColor = NO;
 - (void)layoutSubviews {
     %orig;
     BHTApplyScrollEdgeFade(self);
+}
+
+%end
+
+%hook TFNGradientView
+
+- (void)layoutSubviews {
+    %orig;
+    BHTApplyScrollEdgeFade((UIView*)self);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    BHTApplyScrollEdgeFade((UIView*)self);
 }
 
 %end
@@ -120,27 +104,27 @@ static BOOL updatingTabIconColor = NO;
 %hook UIColor
 
 + (UIColor*)systemBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimBackgroundColor());
 }
 
 + (UIColor*)secondarySystemBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimElevatedBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimElevatedBackgroundColor());
 }
 
 + (UIColor*)tertiarySystemBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimHighlightBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimHighlightBackgroundColor());
 }
 
 + (UIColor*)systemGroupedBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimBackgroundColor());
 }
 
 + (UIColor*)secondarySystemGroupedBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimElevatedBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimElevatedBackgroundColor());
 }
 
 + (UIColor*)tertiarySystemGroupedBackgroundColor {
-    return BHTThemeSystemBackground(%orig, BHTDimHighlightBackgroundColor());
+    return BHTDimSystemBackground(%orig, BHTDimHighlightBackgroundColor());
 }
 
 %end
@@ -148,14 +132,14 @@ static BOOL updatingTabIconColor = NO;
 %hook UIDynamicSystemColor
 
 - (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traitCollection {
-    return BHTThemeResolvedBackground(%orig, traitCollection);
+    return BHTDimResolvedBackground(%orig, traitCollection);
 }
 
 %end
 
 %hook UIDeviceRGBColor
 - (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traitCollection {
-    return BHTThemeResolvedBackground(%orig, traitCollection);
+    return BHTDimResolvedBackground(%orig, traitCollection);
 }
 
 %end
@@ -163,7 +147,7 @@ static BOOL updatingTabIconColor = NO;
 %hook UIDynamicCatalogColor
 
 - (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traitCollection {
-    return BHTThemeResolvedBackground(%orig, traitCollection);
+    return BHTDimResolvedBackground(%orig, traitCollection);
 }
 
 %end
@@ -171,7 +155,7 @@ static BOOL updatingTabIconColor = NO;
 %hook UIExtendedSRGBColorSpace
 
 - (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traitCollection {
-    return BHTThemeResolvedBackground(%orig, traitCollection);
+    return BHTDimResolvedBackground(%orig, traitCollection);
 }
 
 %end
@@ -179,40 +163,36 @@ static BOOL updatingTabIconColor = NO;
 %hook UIView
 
 - (void)setBackgroundColor:(UIColor*)color {
-    %orig(BHTDimNormalizedViewBackground(self, color));
+    %orig(BHTThemeViewBackground(self, color));
 }
 
 - (void)didMoveToWindow {
     %orig;
-    if (self.window && self.backgroundColor) {
-        UIColor* normalized = BHTDimNormalizedViewBackground(self, self.backgroundColor);
-        if (normalized != self.backgroundColor) {
-            self.backgroundColor = normalized;
-        }
+    if (self.window) {
+        BHTRefreshDimBackground(self);
     }
 
-    if (self.window && NFBLiquidGlassEnabled() && BHTDimThemeEnabled() &&
-        ([self isKindOfClass:UILabel.class] || [self isKindOfClass:UIImageView.class] ||
-         [self isKindOfClass:NSClassFromString(@"TFNButton")])) {
-        Class glassClass = NSClassFromString(@"XDSGlass");
-        for (UIView* parent = self.superview; parent; parent = parent.superview) {
-            if ([parent isKindOfClass:glassClass]) {
-                BHTUpdateDimGlass(parent);
-                break;
-            }
-        }
-    }
+    BHTRefreshLiquidGlassForView(self);
 }
 
 %end
 
 %hook TFNSolidColorView
 
+- (void)setColor:(UIColor*)color {
+    %orig(BHTThemeSolidColor((UIView*)self, color));
+}
+
 - (void)didMoveToWindow {
     %orig;
-    if (BHTDimThemeEnabled()) {
-        self.hidden = TRUE;
+    if (((UIView*)self).window) {
+        BHTApplyDimSolidColorView((UIView*)self);
     }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection*)previousTraitCollection {
+    %orig;
+    BHTApplyDimSolidColorView((UIView*)self);
 }
 
 %end
@@ -274,6 +254,13 @@ static BOOL updatingTabIconColor = NO;
     %orig(style);
 }
 
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) {
+        BHTRefreshSegmentedTabBarColors(self);
+    }
+}
+
 %end
 
 %hook _TtC10TFNUISwift31LegacySegmentedHighlightBarView
@@ -292,52 +279,37 @@ static BOOL updatingTabIconColor = NO;
 
 - (void)didMoveToWindow {
     %orig;
-    if (self.window && BHTDimThemeEnabled() && !NFBLiquidGlassEnabled()) {
-        self.backgroundColor = BHTDimBackgroundColor();
+    if (self.window) {
+        BHTApplyDimBarBackground(self);
     }
 }
 
 %end
 
-%hook T1TabBarViewController
+%hook T1TabCustomizationViewController
 
-// The scroll-driven hide only reaches the tab bar as a collapse ratio, so
-// clamping it spares the deliberate hides (fullscreen media, immersive player).
-- (void)setTabBarCollapseRatio:(double)ratio {
-    if ([BHTSettings boolForKey:@"no_tab_bar_hiding"]) {
-        %orig(0.0);
-    } else {
-        %orig(ratio);
-    }
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    BHTApplyDisabledBarButtonTextColor((UIViewController*)self);
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    BHTApplyDisabledBarButtonTextColor((UIViewController*)self);
 }
 
 %end
 
-%hook _TtC11XNavigation10TabBarView
+%hook T1ColorSettings
 
-- (void)layoutSubviews {
++ (void)traitCollectionDidChange {
     %orig;
-    BHTApplyGlassTabLabels((UIView*)self);
+    BHTScheduleDimRefresh();
 }
 
-%new
-- (void)nfb_refreshGlassTabLabels {
-    BHTApplyGlassTabLabels((UIView*)self);
-}
-
-%end
-
-%hook _TtC11XNavigation14TabBarItemView
-
-- (void)layoutSubviews {
++ (void)_t1_updateOverrideUserInterfaceStyle {
     %orig;
-    BHTApplyGlassTabAccent((UIView*)self);
-    BHTLayoutGlassTabItem((UIView*)self);
-}
-
-%new
-- (void)nfb_applyGlassTabAccent {
-    BHTApplyGlassTabAccent((UIView*)self);
+    BHTScheduleDimRefresh();
 }
 
 %end
@@ -405,3 +377,7 @@ static BOOL updatingTabIconColor = NO;
 }
 
 %end
+
+%ctor {
+    %init;
+}
