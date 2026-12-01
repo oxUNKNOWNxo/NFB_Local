@@ -61,7 +61,8 @@ static BOOL NFBGuideVisible(UIViewController *guide) {
 
 static UIView *NFBFindBar(UIView *view, NSUInteger depth) {
     if (!view || !depth) return nil;
-    if (NFBIsNamedClass(view, @"TFNUISwift.LegacySegmentedTabBarView")) return view;
+    if (NFBIsNamedClass(view, @"TFNUISwift.LegacySegmentedTabBarView") ||
+        NFBIsNamedClass(view, @"_TtC10TFNUISwift25LegacySegmentedTabBarView")) return view;
     for (UIView *sub in view.subviews) {
         UIView *found = NFBFindBar(sub, depth - 1);
         if (found) return found;
@@ -397,6 +398,12 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             return;
         }
         s.verifiedID = selectedID;
+        // Restore reused/off-screen cells before suppressing the current
+        // visible siblings; a cell's original state belongs to its reuse cycle.
+        for (UIView *v in s.masked.keyEnumerator.allObjects) {
+            NSIndexPath *path = [cv indexPathForCell:(UICollectionViewCell *)v];
+            if (!path || [path isEqual:ip]) NFBRestoreCell(s, v);
+        }
         if (nativePaging) {
             if (s.pagingController != segmented) {
                 if (s.pagingController && s.originalPagingEnabled && NFBPagingAccessors(s.pagingController))
