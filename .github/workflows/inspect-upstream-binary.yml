@@ -64,98 +64,37 @@ jobs:
           test -n "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
-      - name: Inspect Home timeline compatibility
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          ASSET_NAME: ${{ steps.release.outputs.asset }}
+      - name: Inspect Explore native controller and tab data sources
         run: |
           set -euo pipefail
-
-          EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
-          MAIN="$APP/$EXECUTABLE"
-          test -f "$MAIN"
-
-          cat > required-selectors.txt <<'EOF'
-          TwitterHomeFeatureImplementation35HomeTimelineContainerViewController
-          numberOfTabsIn:
-          segmentedViewController:descriptorAtIndex:
-          segmentedViewController:pageViewControllerAtIndex:
-          segmentedViewController:shouldSelectViewControllerAtIndex:
-          segmentedViewController:isPrewarmableTabAtIndex:
-          segmentedViewController:isUnreadIndicatorTabAtIndex:
-          segmentedViewController:menuForTabAtIndex:
-          segmentedViewController:tabGroupAtIndex:
-          segmentedViewController:didTapTabAtIndex:
-          segmentedViewController:didLongPressAtIndex:
-          selectTimelineVariant:shouldRefresh:
-          selectFilteredTimelineVariant:shouldRefresh:
-          clearLastSelectedTabIdentifier
-          segmentedViewController
-          currentIndex
-          reloadDataWithSelectingIndex:
-          pinnedTimelinesRepository:didChangeWithPinnedTimelineModels:
-          tfn_navigationBarAccessoryView
-          updatePinnedTimelines:
-          fetchPinnedTimelinesWithThrottleEnabled:
-          EOF
-          sed -i '' 's/^          //' required-selectors.txt
-
-          : > selector-matches.txt
-          while IFS= read -r -d '' file; do
-            if file "$file" | grep -q 'Mach-O'; then
-              rel="${file#$APP/}"
-              strings -a "$file" 2>/dev/null | grep -Ff required-selectors.txt | \
-                sed "s#^#${rel}: #" >> selector-matches.txt || true
+          echo "=== HOST VERSION ==="
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          BIN="$APP/Frameworks/T1Twitter.framework/T1Twitter"
+          test -f "$BIN"
+          echo "=== LINKED FRAMEWORKS ==="
+          otool -L "$BIN"
+          echo "=== EXPLORE SWIFT SYMBOLS ==="
+          nm -a "$BIN" 2>/dev/null | grep -E 'GuideContainerViewController|URTChromeViewController|URTGenericViewControllerCollection' | xcrun swift-demangle > explore-symbols.txt || true
+          grep -E 'selectedTabID|contentTabs|dataSource|segmentedViewController|numberOfTabsIn|descriptorAtIndex|pageViewControllerAtIndex|Tab\.init|viewDidLoad|tfn_navigationBarAccessoryView|updateContent|setDelegate|initWithAccount|genericViewControllerCollection' explore-symbols.txt | head -n 140 || true
+          echo "=== OBJC METADATA FOR EXPLORE CLASSES ==="
+          otool -ov "$BIN" > /tmp/explore-objc.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          lines = Path('/tmp/explore-objc.txt').read_text(errors='replace').splitlines()
+          names = ('GuideContainerViewController', 'URTChromeViewController', 'T1URTGenericViewControllerCollection', 'LegacyTabDescriptor', 'LegacySegmentedViewController')
+          for i,line in enumerate(lines):
+              if re.search(r'^\s*name\s+0x[0-9a-fA-F]+\s+',line) and any(n in line for n in names):
+                  print('\n'.join(lines[max(0,i-8):i+115]))
+                  print('---')
+          PY
+          echo "=== LEGACY TAB CLASS DEFINITION LOCATOR ==="
+          find "$APP/Frameworks" -maxdepth 2 -type f | while IFS= read -r candidate; do
+            if file "$candidate" | grep -q 'Mach-O'; then
+              if nm -gU "$candidate" 2>/dev/null | grep -E '(_OBJC_CLASS_.*Legacy(SegmentedViewController|TabDescriptor)|LegacySegmentedViewControllerCMa|LegacyTabDescriptorCMa)' > /tmp/tab-defs.txt; then
+                echo "DEFINED IN: $candidate"
+                cat /tmp/tab-defs.txt
+              fi
             fi
-          done < <(find "$APP" -type f -print0)
+          done
 
-          {
-            echo "NeoFreeBird release: $RELEASE_TAG"
-            echo "Official asset: $ASSET_NAME"
-            echo "Twitter app version: $APP_VERSION"
-            echo "Executable: $EXECUTABLE"
-            echo
-            echo "Required selector/token results:"
-          } > selector-report.txt
-
-          missing=0
-          while IFS= read -r token; do
-            if grep -Fq "$token" selector-matches.txt; then
-              echo "PASS  $token" | tee -a selector-report.txt
-            else
-              echo "FAIL  $token" | tee -a selector-report.txt
-              missing=$((missing + 1))
-            fi
-          done < required-selectors.txt
-
-          {
-            echo
-            echo "Matched locations:"
-            sort -u selector-matches.txt
-          } >> selector-report.txt
-
-          # Objective-C metadata is useful for confirming that the Swift Home
-          # container still exposes the data-source methods, not merely that an
-          # unrelated binary contains the same selector text.
-          otool -ov "$MAIN" > objc-metadata.txt 2>/dev/null || true
-          grep -n -E -B 8 -A 120 \
-            'HomeTimelineContainerViewController|numberOfTabsIn:|descriptorAtIndex:|pageViewControllerAtIndex:|reloadDataWithSelectingIndex:' \
-            objc-metadata.txt > home-objc-metadata.txt || true
-
-          cat selector-report.txt
-          if [ "$missing" -ne 0 ]; then
-            echo "Missing $missing required Home selector/token(s)." >&2
-            exit 1
-          fi
-
-      - name: Upload inspection report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: upstream-binary-inspection
-          path: |
-            selector-report.txt
-            selector-matches.txt
-            home-objc-metadata.txt
-          if-no-files-found: warn
