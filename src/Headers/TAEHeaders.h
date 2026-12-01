@@ -25,6 +25,8 @@
 - (UIColor*)backgroundColor;
 - (UIColor*)primaryColorForOption:(NSUInteger)colorOption;
 - (UIColor*)tabBarItemColor;
+- (UIColor*)pollBarsColor;
+- (UIColor*)pollWinnerColor;
 @end
 
 @interface TAETwitterColorPaletteSettingInfo : NSObject
@@ -43,4 +45,5 @@
 @interface T1ColorSettings : NSObject
 + (void)_t1_applyPrimaryColorOption;
 + (void)_t1_updateOverrideUserInterfaceStyle;
++ (void)transitionToDarkMode:(BOOL)dark animated:(BOOL)animated;
 @end
