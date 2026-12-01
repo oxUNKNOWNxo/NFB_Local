@@ -1,3 +1,0 @@
-control
-src/Hooks/AppLifecycle/AppLifecycle.h
-src/Hooks/AppLifecycle/AppLifecycle.m

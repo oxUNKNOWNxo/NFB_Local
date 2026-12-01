@@ -1,13 +1,7 @@
 #import "AppLifecycle.h"
 
-<<<<<<< /tmp/tmp.A9oq9xH7jC
-// Single storage shared by the .m helpers and the Logos .x hooks.
-NSString* const testAlertVersionKey = @"nfb_test_alert_last_seen_version";
-BOOL testAlertScheduled = NO;
-=======
 static NSString* const testAlertVersionKey = @"nfb_test_alert_last_seen_version";
 static BOOL testAlertScheduled = NO;
->>>>>>> /tmp/tmp.pZ6K18PUq4
 BOOL padlockAuthenticated = NO;
 AuthViewController* padlockController = nil;
 

@@ -1,4 +1,0 @@
-VERSION=7.4.1
-control=theirs
-src/Hooks/AppLifecycle/AppLifecycle.h=theirs
-src/Hooks/AppLifecycle/AppLifecycle.m=theirs
