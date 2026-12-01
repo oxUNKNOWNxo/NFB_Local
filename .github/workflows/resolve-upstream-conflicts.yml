@@ -29,6 +29,7 @@ jobs:
 
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           request = Path('.upstream-conflict-resolution').read_text(encoding='utf-8').splitlines()
           version = None
@@ -44,6 +45,27 @@ jobs:
               if strategy not in {'ours', 'theirs'}:
                   raise SystemExit(f'Unsupported strategy: {strategy}')
               strategies[path] = strategy
+
+          # Only resolve complete, explicitly reviewed text-conflict batches.
+          # Non-text conflicts and partial batches require manual review.
+          report = Path('UPSTREAM_MERGE_CONFLICTS.txt')
+          if not report.is_file():
+              raise SystemExit('Conflict report is missing')
+          listed = {line for line in report.read_text(encoding='utf-8').splitlines() if line}
+          if set(strategies) != listed or not listed:
+              raise SystemExit('Every listed text conflict must be explicitly reviewed; non-text conflicts require manual resolution')
+          if version and not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+              raise SystemExit('Invalid version')
+          root = Path.cwd().resolve()
+          for path in strategies:
+              p = Path(path)
+              if (p.is_absolute() or '..' in p.parts or
+                  p.parts[:2] == ('.github', 'workflows') or
+                  not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(root) or
+                  p.resolve().relative_to(root).parts[:2] == ('.github', 'workflows')):
+                  raise SystemExit(f'Unsafe or unsupported conflict path: {path}')
+              if not any(line.startswith('<<<<<<<') for line in p.read_text(encoding='utf-8').splitlines()):
+                  raise SystemExit(f'No text conflict markers in {path}; manual review required')
 
           def resolve_markers(text: str, strategy: str) -> str:
               lines = text.splitlines(keepends=True)
@@ -93,16 +115,12 @@ jobs:
               p.write_text('\n'.join(out) + '\n', encoding='utf-8')
           PY
 
-          rm -f .upstream-conflict-resolution UPSTREAM_MERGE_CONFLICTS.txt
-
-          if grep -R -n -E '^(<<<<<<<|=======|>>>>>>>)' \
-              control \
-              'layout/Library/Application Support/BHT/BHTwitter.bundle/ja.lproj/Localizable.strings' \
-              src/Hooks/HomeBars.x \
-              src/Hooks/HookHelpers.h; then
+          if git grep -n -E '^(<<<<<<<|=======|>>>>>>>)' -- src layout control Makefile .gitmodules build.sh; then
             echo 'Unresolved conflict marker remains.' >&2
             exit 1
           fi
+
+          rm -f .upstream-conflict-resolution UPSTREAM_MERGE_CONFLICTS.txt
 
       - name: Commit resolved work tree
         run: |
@@ -110,5 +128,9 @@ jobs:
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add -A
+          if ! git diff --cached --quiet -- .github/workflows/; then
+            echo "Refusing to modify local workflows during conflict resolution." >&2
+            exit 1
+          fi
           git commit -m '[upstream-resolve] resolve reviewed NeoFreeBird update conflicts'
           git push origin HEAD:${GITHUB_REF_NAME}
