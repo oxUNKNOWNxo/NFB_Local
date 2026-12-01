@@ -31,6 +31,7 @@ static char NFBExploreBarKey;
 // Do not repeat the reload on subsequent navigation or every layout pass.
 @property(nonatomic) BOOL initialReloadTried;
 @property(nonatomic) BOOL initialReloadPending;
+@property(nonatomic) BOOL initialReloadRequested;
 @property(nonatomic, copy) NSString *initialReloadBeforeID;
 @end
 
@@ -271,6 +272,34 @@ static void NFBPagerScrolls(UIView *v, UIViewController *owner, NSMutableArray *
     for (UIView *sub in v.subviews) NFBPagerScrolls(sub, owner, out, depth - 1);
 }
 
+// Fallback for Swift-only currentIndex accessors: use the actual, settled
+// full-width page cell in the verified paging collection. Do not infer an
+// index from the tab bar's contentOffset, a feed, or a transient swipe.
+static NSInteger NFBDisplayedPagerIndex(NSArray *scrolls, NSInteger count) {
+    UICollectionView *cv = nil;
+    for (UIScrollView *sv in scrolls) {
+        if (!NFBIsPagingCollection(sv)) continue;
+        if (cv) return NSNotFound;
+        cv = (UICollectionView *)sv;
+    }
+    if (!cv || cv.dragging || cv.tracking || cv.decelerating ||
+        cv.numberOfSections != 1 || [cv numberOfItemsInSection:0] != count)
+        return NSNotFound;
+    CGRect bounds = cv.bounds;
+    if (CGRectGetWidth(bounds) < 1 || CGRectGetHeight(bounds) < 1) return NSNotFound;
+    NSIndexPath *ip = [cv indexPathForItemAtPoint:CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds))];
+    if (!ip || ip.section != 0 || ip.item >= count) return NSNotFound;
+    UICollectionViewCell *cell = [cv cellForItemAtIndexPath:ip];
+    UICollectionViewLayoutAttributes *attrs = [cv layoutAttributesForItemAtIndexPath:ip];
+    if (!cell || !attrs) return NSNotFound;
+    CGRect intersection = CGRectIntersection(bounds, attrs.frame);
+    if (CGRectIsNull(intersection) ||
+        CGRectGetWidth(intersection) < CGRectGetWidth(bounds) * 0.95 ||
+        fabs(CGRectGetMidX(attrs.frame) - CGRectGetMidX(bounds)) > 2.0)
+        return NSNotFound;
+    return ip.item;
+}
+
 static void NFBFindPageControls(UIViewController *vc, NSMutableArray *scrolls,
                                 NSMutableArray *gestures, NSMutableArray *pagers,
                                 NSUInteger depth) {
@@ -383,6 +412,7 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             NFBRestoreExplore(s);
             NFBResetSelection(s);
             s.initialReloadPending = NO;
+            s.initialReloadRequested = NO;
             s.initialReloadBeforeID = nil;
             return;
         }
@@ -430,7 +460,8 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         }
         NSString *selectedID = NFBSelectedID(guide);
         NSInteger index = NFBTrendIndex(cv, count);
-        if (index == NSNotFound && s.pageVerified && s.count == count &&
+        if (index == NSNotFound && (s.pageVerified ||
+            (s.initialReloadRequested && !cv.visibleCells.count)) && s.count == count &&
             s.target >= 0 && s.target < count &&
             (!s.verifiedID.length || !selectedID.length ||
              [s.verifiedID isEqualToString:selectedID])) {
@@ -465,27 +496,32 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             NFBRestoreExplore(s); NFBExploreReason(s, @"Explore horizontal pager not identified"); return;
         }
         NSIndexPath *ip = [NSIndexPath indexPathForItem:index inSection:0];
-        NSInteger current = NFBCurrentIndex(segmented);
-        if (current == NSNotFound && pagers.count == 1)
-            current = NFBCurrentIndex(pagers.firstObject);
+        // The actual pager is authoritative, not a Guide ID which may
+        // still describe the pre-reload page. Use the segmented getter only
+        // if the pager getter is unavailable.
+        NSInteger current = pagers.count == 1 ? NFBCurrentIndex(pagers.firstObject) : NSNotFound;
+        if (current == NSNotFound) current = NFBCurrentIndex(segmented);
+        NSInteger displayed = NFBDisplayedPagerIndex(pagerScrolls, count);
         BOOL uiSelected = [cv.indexPathsForSelectedItems containsObject:ip];
         BOOL verifiedIDMatches = s.verifiedID.length && [s.verifiedID isEqualToString:selectedID];
+        BOOL reloadIDChanged = s.initialReloadRequested &&
+            s.initialReloadBeforeID.length && selectedID.length &&
+            ![s.initialReloadBeforeID isEqualToString:selectedID];
+        BOOL callbackIDChanged = s.attempts && s.beforeID.length && selectedID.length &&
+            ![s.beforeID isEqualToString:selectedID];
         BOOL pageConfirmed = current == index;
-        if (current == NSNotFound && selectedID.length) {
-            // The same native ID is sufficient after a fresh label match
-            // or a prior verified target on this collection. UICollectionView
-            // may have no selected item while its accessory is hidden.
+        // Prefer the settled pager position if the Swift getter is absent.
+        // A matching tab selection corroborates the physical page.
+        if (current == NSNotFound && displayed != NSNotFound)
+            pageConfirmed = displayed == index && (uiSelected || s.pageVerified ||
+                                                     s.initialReloadRequested);
+        if (current == NSNotFound && displayed == NSNotFound && selectedID.length)
             pageConfirmed = verifiedIDMatches ||
-                (uiSelected && s.attempts && s.beforeID.length &&
-                 ![s.beforeID isEqualToString:selectedID]);
-        }
-        if (s.verifiedID.length && selectedID.length && !verifiedIDMatches &&
-            s.pageVerified && !uiSelected) pageConfirmed = NO;
+                (uiSelected && (callbackIDChanged || reloadIDChanged));
 
-        // A native initial reload must confirm the actual pager index. If
-        // Guide exposes an ID, do not accept a stale ID for another page.
-        if (s.initialReloadBeforeID.length && selectedID.length &&
-            [s.initialReloadBeforeID isEqualToString:selectedID]) pageConfirmed = NO;
+        // A known, settled page at the wrong index must never be hidden.
+        // Conversely, a stale Guide ID must not veto a confirmed native page.
+        if (displayed != NSNotFound && displayed != index) pageConfirmed = NO;
 
         if (!pageConfirmed) {
             if (s.initialReloadPending) return;
@@ -495,6 +531,7 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
                 s.initialReloadTried = YES;
                 s.initialReloadBeforeID = selectedID;
                 s.initialReloadPending = YES;
+                s.initialReloadRequested = YES;
                 if (NFBReloadInitialSelection(segmented, index)) {
                     NFBExploreReason(s, @"Requested non-animated native initial Trending selection");
                     __weak NFBExploreNativeState *weak = s;
@@ -507,10 +544,10 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
                     return;
                 }
                 s.initialReloadPending = NO;
+                s.initialReloadRequested = NO;
             }
             // If the native reload is unavailable or did not confirm the
             // target, preserve the proven selection callback as a fallback.
-            s.initialReloadBeforeID = nil;
             if (s.attempts >= 2) {
                 NFBExploreReason(s, @"Native page selection could not be confirmed; left unchanged"); return;
             }
@@ -551,9 +588,23 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
                            dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
             return;
         }
-        if (selectedID.length) s.verifiedID = selectedID;
+        // Never cache the old Guide ID as Trending simply because the
+        // pager moved without updating that ID. It is safe to retain the
+        // confirmed index and re-identify the page by its actual position.
+        BOOL staleReloadID = s.initialReloadRequested &&
+            s.initialReloadBeforeID.length &&
+            [s.initialReloadBeforeID isEqualToString:selectedID];
+        if (selectedID.length && !staleReloadID &&
+            (verifiedIDMatches || callbackIDChanged || reloadIDChanged ||
+             (!s.initialReloadRequested && uiSelected))) {
+            s.verifiedID = selectedID;
+        } else if (s.verifiedID.length && !verifiedIDMatches) {
+            s.verifiedID = nil;
+        }
         s.initialReloadPending = NO;
-        s.initialReloadBeforeID = nil;
+        // Keep the pre-reload ID for this Guide's lifetime so that a later
+        // layout pass cannot accidentally cache a still-stale ID.
+        if (!s.initialReloadRequested) s.initialReloadBeforeID = nil;
         s.initialReloadTried = YES;
         s.pageVerified = YES;
         s.attempts = 0;
@@ -586,7 +637,6 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
     } @catch (__unused NSException *ex) {
         NFBRestoreExplore(s);
         s.initialReloadPending = NO;
-        s.initialReloadBeforeID = nil;
         NFBExploreReason(s, @"Native Explore API exception; restored normal presentation");
     } @finally {
         s.applying = NO;
