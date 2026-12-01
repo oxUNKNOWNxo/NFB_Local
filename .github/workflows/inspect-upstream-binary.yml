@@ -64,37 +64,22 @@ jobs:
           test -n "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
-      - name: Inspect Explore native controller and tab data sources
+      - name: Locate Explore symbols
+        timeout-minutes: 4
         run: |
           set -euo pipefail
-          echo "=== HOST VERSION ==="
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
           BIN="$APP/Frameworks/T1Twitter.framework/T1Twitter"
           test -f "$BIN"
-          echo "=== LINKED FRAMEWORKS ==="
-          otool -L "$BIN"
-          echo "=== EXPLORE SWIFT SYMBOLS ==="
-          nm -a "$BIN" 2>/dev/null | grep -E 'GuideContainerViewController|URTChromeViewController|URTGenericViewControllerCollection' | xcrun swift-demangle > explore-symbols.txt || true
-          grep -E 'selectedTabID|contentTabs|dataSource|segmentedViewController|numberOfTabsIn|descriptorAtIndex|pageViewControllerAtIndex|Tab\.init|viewDidLoad|tfn_navigationBarAccessoryView|updateContent|setDelegate|initWithAccount|genericViewControllerCollection' explore-symbols.txt | head -n 140 || true
-          echo "=== OBJC METADATA FOR EXPLORE CLASSES ==="
-          otool -ov "$BIN" > /tmp/explore-objc.txt
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          lines = Path('/tmp/explore-objc.txt').read_text(errors='replace').splitlines()
-          names = ('GuideContainerViewController', 'URTChromeViewController', 'T1URTGenericViewControllerCollection', 'LegacyTabDescriptor', 'LegacySegmentedViewController')
-          for i,line in enumerate(lines):
-              if re.search(r'^\s*name\s+0x[0-9a-fA-F]+\s+',line) and any(n in line for n in names):
-                  print('\n'.join(lines[max(0,i-8):i+115]))
-                  print('---')
-          PY
-          echo "=== LEGACY TAB CLASS DEFINITION LOCATOR ==="
-          find "$APP/Frameworks" -maxdepth 2 -type f | while IFS= read -r candidate; do
-            if file "$candidate" | grep -q 'Mach-O'; then
-              if nm -gU "$candidate" 2>/dev/null | grep -E '(_OBJC_CLASS_.*Legacy(SegmentedViewController|TabDescriptor)|LegacySegmentedViewControllerCMa|LegacyTabDescriptorCMa)' > /tmp/tab-defs.txt; then
-                echo "DEFINED IN: $candidate"
-                cat /tmp/tab-defs.txt
-              fi
-            fi
-          done
-
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          echo "=== TARGETED SWIFT SYMBOLS ==="
+          nm -a "$BIN" 2>/dev/null | grep -E 'GuideContainerViewController|URTChromeViewController|URTGenericViewControllerCollection|LegacySegmentedTabBarView|LegacySegmentedTabCell|LegacySegmentedViewController' | xcrun swift-demangle > explore-symbols.txt || true
+          grep -E 'selectedTabID|contentTabs|dataSource|segmentedViewController|numberOfTabsIn|descriptorAtIndex|pageViewControllerAtIndex|Tab\.init|viewDidLoad|tfn_navigationBarAccessoryView|setDelegate|initWithAccount|genericViewControllerCollection|reloadDataWithSelectingIndex|currentIndex|collectionView\(' explore-symbols.txt | head -n 180 || true
+          echo "=== END TARGETED SYMBOLS ==="
+      - name: Locate exact Objective-C classes
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          BIN="$APP/Frameworks/T1Twitter.framework/T1Twitter"
+          nm -a "$BIN" 2>/dev/null | grep -E 'OBJC_(CLASS|METACLASS|IVAR).*GuideContainerViewController|OBJC_(CLASS|METACLASS|IVAR).*URTChromeViewController|OBJC_(CLASS|METACLASS|IVAR).*URTGenericViewControllerCollection|OBJC_(CLASS|METACLASS|IVAR).*LegacySegmented' | head -n 90 || true
+          echo "=== SELECTOR NAMES ==="
+          strings -a "$BIN" | grep -E '^(selectedTabID|setSelectedTabID:|tfn_navigationBarAccessoryView|numberOfTabsIn:|segmentedViewController:descriptorAtIndex:|segmentedViewController:pageViewControllerAtIndex:|genericViewControllerCollectionWithDidSelectContentViewController:at:indexChanged:|reloadDataWithSelectingIndex:|currentIndex|delegate|dataSource)$' | sort -u || true
