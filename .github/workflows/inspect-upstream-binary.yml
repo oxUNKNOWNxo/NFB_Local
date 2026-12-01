@@ -18,7 +18,7 @@ permissions:
 jobs:
   inspect:
     name: Inspect Twitter selectors
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Resolve official Twitter TrollStore asset
@@ -64,22 +64,100 @@ jobs:
           test -n "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
-      - name: Locate Explore symbols
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          BIN="$APP/Frameworks/T1Twitter.framework/T1Twitter"
-          test -f "$BIN"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
-          echo "=== TARGETED SWIFT SYMBOLS ==="
-          nm -a "$BIN" 2>/dev/null | grep -E 'GuideContainerViewController|URTChromeViewController|URTGenericViewControllerCollection|LegacySegmentedTabBarView|LegacySegmentedTabCell|LegacySegmentedViewController' | xcrun swift-demangle > explore-symbols.txt || true
-          grep -E 'selectedTabID|contentTabs|dataSource|segmentedViewController|numberOfTabsIn|descriptorAtIndex|pageViewControllerAtIndex|Tab\.init|viewDidLoad|tfn_navigationBarAccessoryView|setDelegate|initWithAccount|genericViewControllerCollection|reloadDataWithSelectingIndex|currentIndex|collectionView\(' explore-symbols.txt | head -n 180 || true
-          echo "=== END TARGETED SYMBOLS ==="
-      - name: Locate exact Objective-C classes
+      - name: Read targeted Mach-O symbols without full disassembly
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          BIN="$APP/Frameworks/T1Twitter.framework/T1Twitter"
-          nm -a "$BIN" 2>/dev/null | grep -E 'OBJC_(CLASS|METACLASS|IVAR).*GuideContainerViewController|OBJC_(CLASS|METACLASS|IVAR).*URTChromeViewController|OBJC_(CLASS|METACLASS|IVAR).*URTGenericViewControllerCollection|OBJC_(CLASS|METACLASS|IVAR).*LegacySegmented' | head -n 90 || true
-          echo "=== SELECTOR NAMES ==="
-          strings -a "$BIN" | grep -E '^(selectedTabID|setSelectedTabID:|tfn_navigationBarAccessoryView|numberOfTabsIn:|segmentedViewController:descriptorAtIndex:|segmentedViewController:pageViewControllerAtIndex:|genericViewControllerCollectionWithDidSelectContentViewController:at:indexChanged:|reloadDataWithSelectingIndex:|currentIndex|delegate|dataSource)$' | sort -u || true
+          python3 - <<'PY'
+          import mmap, os, plistlib, re, struct
+          from pathlib import Path
+
+          app = Path(os.environ['APP'])
+          with (app/'Info.plist').open('rb') as f:
+              print('HOST VERSION:', plistlib.load(f)['CFBundleShortVersionString'])
+          target = app/'Frameworks/T1Twitter.framework/T1Twitter'
+          classes = [
+              b'GuideContainerViewController', b'URTChromeViewController',
+              b'URTGenericViewControllerCollection', b'LegacySegmentedViewController',
+              b'LegacySegmentedTabBarView', b'LegacySegmentedTabCell', b'T1GuideNavigationController',
+              b'E88B6FFE6B7C074B9',
+          ]
+          fields = [
+              b'currentIndex', b'selectedTabID', b'contentTabs', b'dataSource',
+              b'delegate', b'collectionView', b'pageViewController', b'numberOfTabsIn',
+              b'descriptorAtIndex', b'reloadDataWithSelectingIndex',
+              b'tfn_navigationBarAccessoryView', b'viewDidLoad', b'viewDidLayoutSubviews',
+              b'genericViewControllerCollection', b'scrollView', b'pag', b'select',
+              b'initWithAccount', b'contentViewController', b'childViewController',
+              b'tabBarView', b'TabDescriptor',
+          ]
+          with target.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+              base = 0
+              magic = struct.unpack_from('>I',m,0)[0]
+              if magic in (0xcafebabe,0xcafebabf):
+                  n = struct.unpack_from('>I',m,4)[0]
+                  wide = magic == 0xcafebabf
+                  fmt = '>IIQQII' if wide else '>IIIII'
+                  for i in range(n):
+                      arch = struct.unpack_from(fmt,m,8+i*struct.calcsize(fmt))
+                      if arch[0] == 0x100000c:
+                          base = arch[2]
+                          break
+              if struct.unpack_from('<I',m,base)[0] != 0xfeedfacf:
+                  raise SystemExit('Unsupported Mach-O header')
+              ncmds = struct.unpack_from('<I',m,base+16)[0]
+              pos = base+32
+              symtab = None
+              sections = []
+              for i in range(ncmds):
+                  cmd, size = struct.unpack_from('<II',m,pos)
+                  if size < 8 or pos+size > len(m): raise SystemExit('Invalid load command')
+                  if cmd == 2:
+                      symtab = struct.unpack_from('<IIII',m,pos+8)
+                  if cmd == 0x19:
+                      nsects = struct.unpack_from('<I',m,pos+64)[0]
+                      for j in range(nsects):
+                          off = pos+72+80*j
+                          sect,seg,addr,sz,fileoff = struct.unpack_from('<16s16sQQI',m,off)
+                          sections.append((sect.rstrip(b'\x00'),seg.rstrip(b'\x00'),addr,sz,fileoff))
+                  pos += size
+              print('=== TARGETED SYMBOL TABLE ===')
+              if symtab:
+                  symoff,nsyms,stroff,strsize = symtab
+                  print('nsyms:',nsyms,'string bytes:',strsize)
+                  st = base+stroff
+                  en = st+strsize
+                  # Search the string table directly, not the entire demangled
+                  # nm output. Retain exact symbol names and their addresses.
+                  matches = {}
+                  for c in classes:
+                      hits = set()
+                      p = st
+                      while True:
+                          x = m.find(c,p,en)
+                          if x < 0: break
+                          p = x+len(c)
+                          start = m.rfind(b'\x00',max(st,x-1800),x)+1
+                          end = m.find(b'\x00',x,min(en,x+2000))
+                          if start < st or end < 0: continue
+                          name = m[start:end]
+                          if name.startswith(b'_OBJC_') or any(field.lower() in name.lower() for field in fields):
+                              hits.add(name)
+                      print('CLASS',c.decode(),'MATCHES',len(hits))
+                      for name in sorted(hits)[:65]:
+                          print('SYM',name.decode('utf-8','replace'))
+              else:
+                  print('No LC_SYMTAB')
+              print('=== EXACT CLASS AND SELECTOR STRINGS ===')
+              tokens = classes + [
+                  b'selectedTabID',b'setSelectedTabID:',b'currentIndex',
+                  b'reloadDataWithSelectingIndex:',b'tfn_navigationBarAccessoryView',
+                  b'collectionView:didSelectItemAtIndexPath:', b'collectionView:shouldSelectItemAtIndexPath:',
+                  b'numberOfTabsIn:',b'segmentedViewController:descriptorAtIndex:',
+                  b'segmentedViewController:pageViewControllerAtIndex:',
+                  b'genericViewControllerCollectionWithDidSelectContentViewController:at:indexChanged:'
+              ]
+              for token in tokens:
+                  print(('PRESENT ' if m.find(token)>=0 else 'MISSING ')+token.decode())
+              print('=== END EXPLORE INSPECTION ===')
+          PY
