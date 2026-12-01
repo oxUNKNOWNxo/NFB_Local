@@ -171,7 +171,7 @@ jobs:
           from pathlib import Path
           app=Path(os.environ['APP'])
           targets=(b'GuideContainerViewController',b'URTChromeViewController',b'URTGenericViewControllerCollection',
-                   b'LegacySegmentedViewController',b'LegacySegmentedTabBarView',b'LegacySegmentedTabCell',b'E88B6FFE6B7C074B9')
+                   b'LegacySegmentedViewController',b'LegacySegmentedTabBarView',b'LegacySegmentedTabCell',b'PagingViewController',b'PagingScrollView',b'E88B6FFE6B7C074B9')
           def inspect(path):
               with path.open('rb') as f:
                   if path.stat().st_size<32: return
@@ -239,7 +239,13 @@ jobs:
                           for i in range(count):
                               row=fields+16+i*recordsize
                               field=cstr(rel(row+8))
-                              mangled=cstr(rel(row+4))
+                              typeva=rel(row+4)
+                              mangled=cstr(typeva)
+                              if typeva is not None:
+                                  to=off(typeva)
+                                  if to is not None and to+5<=len(m) and m[to]==1:
+                                      ref=typeva+1+struct.unpack_from('<i',m,to+1)[0]
+                                      print('    DIRECT TYPE:',cstr(rel(ref+8)).decode('utf-8','replace'))
                               # Type reference strings can contain binary symbolic
                               # references. Print only safe names, not raw bytes.
                               print('  FIELD',field.decode('utf-8','replace'), 'type',repr(mangled[:180]))
@@ -251,4 +257,16 @@ jobs:
               try:inspect(p)
               except (ValueError,struct.error,OverflowError) as ex:print('SKIP',p.name,type(ex).__name__)
           print('=== END SWIFT FIELD DESCRIPTORS ===')
+          PY
+
+      - name: Check paging selectors in XServiceLibraries
+        timeout-minutes: 1
+        run: |
+          python3 - <<'PY'
+          import os,mmap,re
+          from pathlib import Path
+          p=Path(os.environ['APP'])/'Frameworks/XServiceLibraries.framework/XServiceLibraries'
+          with p.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+              for t in (b'isHorizontalPagingEnabled',b'setHorizontalPagingEnabled:',b'setIsHorizontalPagingEnabled:',b'horizontalPagingEnabled',b'currentIndex',b'reloadDataWithSelectingIndex:',b'pagingVC',b'pagingScrollView',b'collectionView:didSelectItemAtIndexPath:',b'collectionView:shouldSelectItemAtIndexPath:'):
+                  print(('PRESENT ' if m.find(b'\x00'+t+b'\x00')>=0 else 'ABSENT ')+t.decode())
           PY
