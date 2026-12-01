@@ -12,6 +12,8 @@ static char NFBExploreBarKey;
 @property(nonatomic, strong) NSMapTable<UIView *, NSNumber *> *masked;
 @property(nonatomic, strong) NSMapTable<UIScrollView *, NSNumber *> *scrolls;
 @property(nonatomic, strong) NSMapTable<UIGestureRecognizer *, NSNumber *> *gestures;
+@property(nonatomic, weak) UIViewController *pagingController;
+@property(nonatomic, strong) NSNumber *originalPagingEnabled;
 @property(nonatomic, copy) NSString *lastReason;
 @property(nonatomic, copy) NSString *beforeID;
 @property(nonatomic, copy) NSString *verifiedID;
@@ -76,9 +78,47 @@ static void NFBFindCollections(UIView *view, NSMutableArray *out, NSUInteger dep
     for (UIView *sub in view.subviews) NFBFindCollections(sub, out, depth - 1);
 }
 
+// X 12.46.1 field descriptors identify these two actual classes in
+// XServiceLibraries, not a generic UIPageViewController.
+static BOOL NFBIsSegmented(id vc) {
+    return NFBIsNamedClass(vc, @"TFNUISwift.LegacySegmentedViewController") ||
+           NFBIsNamedClass(vc, @"_TtC10TFNUISwift29LegacySegmentedViewController");
+}
+
+static BOOL NFBIsPager(id vc) {
+    return NFBIsNamedClass(vc, @"TFNUISwift.LegacyPagingViewController") ||
+           NFBIsNamedClass(vc, @"_TtC10TFNUISwift26LegacyPagingViewController");
+}
+
+static BOOL NFBIsPagingCollection(id view) {
+    if (![view isKindOfClass:UICollectionView.class]) return NO;
+    NSString *name = NSStringFromClass([view class]);
+    return ([name hasPrefix:@"TFNUISwift."] ||
+            [name hasPrefix:@"_TtC10TFNUISwift"]) &&
+           [name containsString:@"PagingCollectionView"];
+}
+
+static BOOL NFBPagingAccessors(UIViewController *segmented) {
+    if (!NFBIsSegmented(segmented)) return NO;
+    NSMethodSignature *get = [segmented methodSignatureForSelector:NSSelectorFromString(@"isHorizontalPagingEnabled")];
+    NSMethodSignature *set = [segmented methodSignatureForSelector:NSSelectorFromString(@"setIsHorizontalPagingEnabled:")];
+    if (!get || !set || get.numberOfArguments != 2 || set.numberOfArguments != 3 ||
+        set.methodReturnType[0] != 'v') return NO;
+    const char *ret = get.methodReturnType;
+    const char *arg = [set getArgumentTypeAtIndex:2];
+    return (ret[0] == 'B' || ret[0] == 'c') && (arg[0] == 'B' || arg[0] == 'c');
+}
+
+static BOOL NFBGetPagingEnabled(UIViewController *segmented) {
+    return ((BOOL (*)(id, SEL))objc_msgSend)(segmented, NSSelectorFromString(@"isHorizontalPagingEnabled"));
+}
+static void NFBSetPagingEnabled(UIViewController *segmented, BOOL enabled) {
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(segmented, NSSelectorFromString(@"setIsHorizontalPagingEnabled:"), enabled);
+}
+
 static void NFBFindSegmented(UIViewController *vc, NSMutableArray *out, NSUInteger depth) {
     if (!vc || !depth) return;
-    if (NFBIsNamedClass(vc, @"TFNUISwift.LegacySegmentedViewController")) {
+    if (NFBIsSegmented(vc)) {
         [out addObject:vc];
         return;
     }
@@ -172,6 +212,10 @@ static UIViewController *NFBViewOwner(UIView *view) {
 
 static void NFBPagerScrolls(UIView *v, UIViewController *owner, NSMutableArray *out, NSUInteger depth) {
     if (!v || !depth || NFBViewOwner(v) != owner) return;
+    if (NFBIsPagingCollection(v)) {
+        [out addObject:v];
+        return;
+    }
     if ([v isKindOfClass:UIScrollView.class] &&
         ![v isKindOfClass:UITableView.class] && ![v isKindOfClass:UICollectionView.class]) {
         UIScrollView *sv = (UIScrollView *)v;
@@ -185,22 +229,24 @@ static void NFBPagerScrolls(UIView *v, UIViewController *owner, NSMutableArray *
 }
 
 static void NFBFindPageControls(UIViewController *vc, NSMutableArray *scrolls,
-                                NSMutableArray *gestures, NSUInteger depth) {
+                                NSMutableArray *gestures, NSMutableArray *pagers,
+                                NSUInteger depth) {
     if (!vc || !depth) return;
+    if (NFBIsPager(vc)) {
+        [pagers addObject:vc];
+        if (vc.isViewLoaded) NFBPagerScrolls(vc.viewIfLoaded, vc, scrolls, 7);
+        return; // Never enter the feed controllers.
+    }
     if ([vc isKindOfClass:UIPageViewController.class]) {
         if (vc.isViewLoaded) NFBPagerScrolls(vc.viewIfLoaded, vc, scrolls, 4);
         for (UIGestureRecognizer *g in ((UIPageViewController *)vc).gestureRecognizers)
             if ([g isKindOfClass:UIPanGestureRecognizer.class]) [gestures addObject:g];
-        return; // Do not descend into the actual feed pages.
+        return;
     }
-    // Only follow the native segmented container and its immediate pager
-    // children, not arbitrary timeline scroll views or media carousels.
-    if (NFBIsNamedClass(vc, @"TFNUISwift.LegacySegmentedViewController")) {
-        if (vc.isViewLoaded) NFBPagerScrolls(vc.viewIfLoaded, vc, scrolls, 5);
-        for (UIViewController *child in vc.childViewControllers) {
-            if ([child isKindOfClass:UIPageViewController.class])
-                NFBFindPageControls(child, scrolls, gestures, depth - 1);
-        }
+    if (NFBIsSegmented(vc)) {
+        for (UIViewController *child in vc.childViewControllers)
+            if (NFBIsPager(child) || [child isKindOfClass:UIPageViewController.class])
+                NFBFindPageControls(child, scrolls, gestures, pagers, depth - 1);
     }
 }
 
@@ -215,6 +261,13 @@ static void NFBRestoreCell(NFBExploreNativeState *s, UIView *v) {
 }
 
 static void NFBRestoreExplore(NFBExploreNativeState *s) {
+    UIViewController *paging = s.pagingController;
+    if (paging && s.originalPagingEnabled && NFBPagingAccessors(paging)) {
+        @try { NFBSetPagingEnabled(paging, s.originalPagingEnabled.boolValue); }
+        @catch (__unused NSException *ex) {}
+    }
+    s.pagingController = nil;
+    s.originalPagingEnabled = nil;
     for (UIView *v in s.masked.keyEnumerator.allObjects) NFBRestoreCell(s, v);
     for (UIScrollView *sv in s.scrolls.keyEnumerator.allObjects)
         sv.scrollEnabled = [[s.scrolls objectForKey:sv] boolValue];
@@ -301,18 +354,22 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         UIViewController *segmented = segments.firstObject;
         NSMutableArray *pagerScrolls = [NSMutableArray array];
         NSMutableArray *pagerGestures = [NSMutableArray array];
-        NFBFindPageControls(segmented, pagerScrolls, pagerGestures, 3);
-        if (!pagerScrolls.count && !pagerGestures.count) {
+        NSMutableArray *pagers = [NSMutableArray array];
+        NFBFindPageControls(segmented, pagerScrolls, pagerGestures, pagers, 3);
+        BOOL nativePaging = NFBPagingAccessors(segmented);
+        if (pagers.count > 1 || (!nativePaging && !pagerScrolls.count && !pagerGestures.count)) {
             NFBRestoreExplore(s); NFBExploreReason(s, @"Explore horizontal pager not identified"); return;
         }
         NSIndexPath *ip = [NSIndexPath indexPathForItem:index inSection:0];
         NSInteger current = NFBCurrentIndex(segmented);
+        if (current == NSNotFound && pagers.count == 1)
+            current = NFBCurrentIndex(pagers.firstObject);
         NSString *selectedID = NFBSelectedID(guide);
         BOOL uiSelected = [cv.indexPathsForSelectedItems containsObject:ip];
         BOOL pageConfirmed = current == index;
         if (current == NSNotFound && uiSelected && selectedID.length) {
             pageConfirmed = s.verifiedID ? [s.verifiedID isEqualToString:selectedID] :
-                (!s.attempts || (s.beforeID.length && ![s.beforeID isEqualToString:selectedID]));
+                (s.attempts && s.beforeID.length && ![s.beforeID isEqualToString:selectedID]);
         }
 
         if (!pageConfirmed) {
@@ -340,6 +397,15 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             return;
         }
         s.verifiedID = selectedID;
+        if (nativePaging) {
+            if (s.pagingController != segmented) {
+                if (s.pagingController && s.originalPagingEnabled && NFBPagingAccessors(s.pagingController))
+                    NFBSetPagingEnabled(s.pagingController, s.originalPagingEnabled.boolValue);
+                s.pagingController = segmented;
+                s.originalPagingEnabled = @(NFBGetPagingEnabled(segmented));
+            }
+            if (NFBGetPagingEnabled(segmented)) NFBSetPagingEnabled(segmented, NO);
+        }
         // Only after the native page is confirmed: hide the other real cells
         // and disable scrolling on the precise horizontal page container.
         for (UICollectionViewCell *cell in cv.visibleCells) {
@@ -434,6 +500,7 @@ static NFBExploreNativeState *NFBState(UIViewController *guide) {
         Class guide = NSClassFromString(@"T1TwitterSwift.GuideContainerViewController");
         if (!guide) guide = NSClassFromString(@"_TtC14T1TwitterSwift28GuideContainerViewController");
         Class bar = NSClassFromString(@"TFNUISwift.LegacySegmentedTabBarView");
+        if (!bar) bar = NSClassFromString(@"_TtC10TFNUISwift25LegacySegmentedTabBarView");
         if (guide && bar && [guide isSubclassOfClass:UIViewController.class] &&
             [bar isSubclassOfClass:UIView.class]) {
             %init(NFBExploreNative, NFBExploreGuide=guide, NFBExploreBar=bar);
