@@ -8,6 +8,17 @@
 ---
 
 
+## 0. 2026-12-01 上流統合候補 7.4.1（昇格後の取り込み済み上流SHA）
+
+- ローカル版 7.4.1、公式リリース v7.4.0、ベースTwitter 12.46.1。取り込み対象上流 v7 SHA `67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78`（前回 `96ddcab55e58fa4d7f96224b0b2ee5ffe23a8ae4` から52コミット）。**本記録がmainに昇格した場合に限り、取り込み済み上流SHAを67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78とする。** 現在の作業は `automation/upstream-v7-work-20261201-v740-sdk`。
+- 同期 run 46612967534 はFetch/Merge/Commit/Push成功、4件の競合を検出して意図的にfailure。日本語訳は既存ローカル表現を維持しLiquid Glass再起動通知、タイムライン更新確認の2キーを補完。AppLifecycleは上流のtestAlert専用static化と共有padlock状態を採用、ローカルの完全起動時Following・個人ビルド警告抑止・ネイティブ返信は維持。競合解決 run 46613143788 成功。
+- 上流の `.github/workflows/**` は取り込まず、既存CI保護を維持。新規CallessKitは正しいgitlink（a66b1cef9ff5e624e7d8ca29502925adad4e39fc）で取り込み、GitHubの公開HTTPS URLに変更しSSH認証不要とした。Packageはsource TARGETに基づく26.5 SDKと旧サブプロジェクト用16.5 SDKを取得。公式ベースTIPAの同梱ライブラリを保持し、従来のBHTwitter再梱包方式を維持する。
+- 12.46.1のHome selector検査 run 46612986872 は全要求トークンPASS。日本語・ソース検証 run 46613291604 成功。検証済みは静的なトークン検査であり、UIの実機動作を保証しない。`explore_trending_only` は12.38.1/12.39限定のまま（12.46.1で動作未確認のため拡張しない）。
+- 本候補の最終的なコンパイル・TIPA・Release・Promote成功は対応するActions実行結果とReleaseの実在で確認する。失敗時はmainを保護。ユーザー指定のPublic設定を維持。次回日次タスクはmainの本節と成功したReleaseを起点に比較すること。
+
+---
+
+
 ## 0. 2026-12-01 自動同期Workflowの修復（アプリ版は7.3.12のまま）
 
 - 11月22日のWorkflow除外修正で、置換文字列の特殊記号により `sync-upstream-source.yml` のループ途中が分断され処理が重複した。11月23日以降、Actionsがジョブ開始前に失敗していた。これは権限・Actions利用枠の問題ではない。以前の正常なファイル（`81653be8c98fcae0ae73a767174ee40ecc7e9714`）を基準に復元し、保存後のファイルを再取得して重複なしを確認。
