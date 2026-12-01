@@ -278,18 +278,11 @@
 "SPECIAL_THANKS_SECTION_HEADER_TITLE" = "特別な感謝";
 "TRANSLATOR_PAGE_SECTION_HEADER_TITLE" = "翻訳者";
 "FOLLOW_OFFICIAL_PAGE_SECTION_HEADER_TITLE" = "NeoFreeBirdをフォロー";
-<<<<<<< /tmp/tmp.Jsu5gmvX3F
 "POST_INTERACTIONS_COUNTS_TITLE" = "引用: %@  リポスト: %@";
 "POST_INTERACTIONS_UNROUNDED_COUNTS_TITLE" = "引用: %lld  リポスト: %lld";
 "RESTORE_TWEET_LABELS_TITLE" = "投稿元ラベルを表示";
 "RESTORE_TWEET_LABELS_DETAIL" = "ポストがどのクライアントから投稿されたかを表示します。";
-=======
-"POST_INTERACTIONS_COUNTS_TITLE" = "引用: %@ リポスト: %@";
-"POST_INTERACTIONS_UNROUNDED_COUNTS_TITLE" = "引用: %lld リポスト: %lld";
-"RESTORE_TWEET_LABELS_TITLE" = "ツイートのソースラベルを表示";
-"RESTORE_TWEET_LABELS_DETAIL" = "ツイートがどのクライアントから送信されたかを表示します。";
 "LIQUID_GLASS_RESTART_ALERT_TITLE" = "再起動が必要です";
->>>>>>> /tmp/tmp.Sm3G3pyG1b
 "LIQUID_GLASS_RESTART_ALERT_MESSAGE" = "リキッドグラスのデザイン変更を適用するには、再起動が必要です。";
 "VERTICAL_TAB_RAIL_RESTART_ALERT_MESSAGE" = "垂直タブバーを有効にするには、再起動が必要です。";
 "LIQUID_GLASS_RESTART_ALERT_RESTART_BUTTON" = "再起動";
