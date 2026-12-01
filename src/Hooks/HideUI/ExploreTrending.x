@@ -27,6 +27,11 @@ static char NFBExploreBarKey;
 @property(nonatomic) NSUInteger attempts;
 @property(nonatomic) BOOL scheduled;
 @property(nonatomic) BOOL applying;
+// A new Guide gets one opportunity to initialize the native pager directly.
+// Do not repeat the reload on subsequent navigation or every layout pass.
+@property(nonatomic) BOOL initialReloadTried;
+@property(nonatomic) BOOL initialReloadPending;
+@property(nonatomic, copy) NSString *initialReloadBeforeID;
 @end
 
 @implementation NFBExploreNativeState
@@ -164,6 +169,22 @@ static NSInteger NFBCurrentIndex(UIViewController *segmented) {
     if (!sig || sig.numberOfArguments != 2 ||
         strcmp(sig.methodReturnType, @encode(NSInteger)) != 0) return NSNotFound;
     return ((NSInteger (*)(id, SEL))objc_msgSend)(segmented, sel);
+}
+
+// The native segmented controller exposes reloadDataWithSelectingIndex:
+// in X 12.46.1. Only call it on the verified class, with a matching ABI,
+// after identifying the actual Trending cell. Unlike a simulated tap,
+// this asks the pager to reload with the desired selection directly.
+static BOOL NFBReloadInitialSelection(UIViewController *segmented, NSInteger index) {
+    if (!NFBIsSegmented(segmented)) return NO;
+    SEL sel = NSSelectorFromString(@"reloadDataWithSelectingIndex:");
+    NSMethodSignature *sig = [segmented methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments != 3 || sig.methodReturnType[0] != 'v' ||
+        strcmp([sig getArgumentTypeAtIndex:2], @encode(NSInteger)) != 0) return NO;
+    [UIView performWithoutAnimation:^{
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(segmented, sel, index);
+    }];
+    return YES;
 }
 
 static BOOL NFBTrendingTitle(NSString *s) {
@@ -361,6 +382,8 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         if (!NFBExploreEnabled()) {
             NFBRestoreExplore(s);
             NFBResetSelection(s);
+            s.initialReloadPending = NO;
+            s.initialReloadBeforeID = nil;
             return;
         }
         if (!s.active || !NFBGuideVisible(guide)) {
@@ -459,8 +482,35 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         if (s.verifiedID.length && selectedID.length && !verifiedIDMatches &&
             s.pageVerified && !uiSelected) pageConfirmed = NO;
 
+        // A native initial reload must confirm the actual pager index. If
+        // Guide exposes an ID, do not accept a stale ID for another page.
+        if (s.initialReloadBeforeID.length && selectedID.length &&
+            [s.initialReloadBeforeID isEqualToString:selectedID]) pageConfirmed = NO;
+
         if (!pageConfirmed) {
+            if (s.initialReloadPending) return;
             NFBRestoreExplore(s);
+            if (!s.initialReloadTried && !s.pageVerified && !s.verifiedID.length &&
+                !s.attempts) {
+                s.initialReloadTried = YES;
+                s.initialReloadBeforeID = selectedID;
+                s.initialReloadPending = YES;
+                if (NFBReloadInitialSelection(segmented, index)) {
+                    NFBExploreReason(s, @"Requested non-animated native initial Trending selection");
+                    __weak NFBExploreNativeState *weak = s;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.20 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        NFBExploreNativeState *state = weak;
+                        state.initialReloadPending = NO;
+                        NFBExploreSchedule(state);
+                    });
+                    return;
+                }
+                s.initialReloadPending = NO;
+            }
+            // If the native reload is unavailable or did not confirm the
+            // target, preserve the proven selection callback as a fallback.
+            s.initialReloadBeforeID = nil;
             if (s.attempts >= 2) {
                 NFBExploreReason(s, @"Native page selection could not be confirmed; left unchanged"); return;
             }
@@ -473,7 +523,9 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             if (s.verifiedID.length && !verifiedIDMatches && idSig &&
                 idSig.numberOfArguments == 3 && idSig.methodReturnType[0] == 'v' &&
                 [idSig getArgumentTypeAtIndex:2][0] == '@' && s.attempts == 1) {
-                ((void (*)(id, SEL, id))objc_msgSend)(guide, selectID, s.verifiedID);
+                [UIView performWithoutAnimation:^{
+                    ((void (*)(id, SEL, id))objc_msgSend)(guide, selectID, s.verifiedID);
+                }];
                 NFBExploreReason(s, @"Restoring verified native Trending page");
                 __weak NFBExploreNativeState *weak = s;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
@@ -489,8 +541,10 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             // UIKit does not send didSelect for a programmatic selection.
             // Use the actual collection's native delegate, not a guessed
             // private Swift method or an artificial page index mapping.
-            [cv selectItemAtIndexPath:ip animated:NO scrollPosition:UICollectionViewScrollPositionNone];
-            [delegate collectionView:cv didSelectItemAtIndexPath:ip];
+            [UIView performWithoutAnimation:^{
+                [cv selectItemAtIndexPath:ip animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+                [delegate collectionView:cv didSelectItemAtIndexPath:ip];
+            }];
             NFBExploreReason(s, @"Requested native Trending selection");
             __weak NFBExploreNativeState *weak = s;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
@@ -498,6 +552,9 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             return;
         }
         if (selectedID.length) s.verifiedID = selectedID;
+        s.initialReloadPending = NO;
+        s.initialReloadBeforeID = nil;
+        s.initialReloadTried = YES;
         s.pageVerified = YES;
         s.attempts = 0;
         s.beforeID = nil;
@@ -528,6 +585,8 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         NFBExploreReason(s, @"Native Trending page confirmed; entire Explore tab bar and horizontal paging disabled");
     } @catch (__unused NSException *ex) {
         NFBRestoreExplore(s);
+        s.initialReloadPending = NO;
+        s.initialReloadBeforeID = nil;
         NFBExploreReason(s, @"Native Explore API exception; restored normal presentation");
     } @finally {
         s.applying = NO;
@@ -602,7 +661,12 @@ static NFBExploreNativeState *NFBStateForBar(UIView *bar) {
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    NFBExploreSchedule(NFBState((UIViewController *)self));
+    NFBExploreNativeState *s = NFBState((UIViewController *)self);
+    // On the first visible layout, attempt the verified initial selection
+    // before deferring to the normal asynchronous maintenance pass.
+    if (s && s.active && !s.initialReloadTried && !s.pageVerified &&
+        NFBGuideVisible(s.guide)) NFBApplyExplore(s);
+    NFBExploreSchedule(s);
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
