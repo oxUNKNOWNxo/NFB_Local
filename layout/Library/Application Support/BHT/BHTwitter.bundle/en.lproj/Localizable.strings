@@ -397,4 +397,4 @@
 "HIDE_FOR_YOU_TAB_TITLE" = "Hide the For You tab";
 "HIDE_FOR_YOU_TAB_DETAIL" = "Remove only the For You tab from Home while keeping Following and pinned timelines. Restart X after changing this setting.";
 "EXPLORE_TRENDING_ONLY_TITLE" = "Show only Trending";
-"EXPLORE_TRENDING_ONLY_DETAIL" = "Keep Search and the Trending category, hiding other Explore tabs. Takes precedence over Hide trending content. Restart X to apply.";
+"EXPLORE_TRENDING_ONLY_DETAIL" = "Keep the search bar and Trending page, hiding the entire Explore category tab bar. Takes precedence over Hide trending content. Restart X to apply.";
