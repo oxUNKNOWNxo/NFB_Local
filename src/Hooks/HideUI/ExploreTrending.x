@@ -317,13 +317,6 @@ static void NFBSuppressBar(NFBExploreNativeState *s) {
 }
 
 static void NFBRestoreExplore(NFBExploreNativeState *s) {
-    UIViewController *paging = s.pagingController;
-    if (paging && s.originalPagingEnabled && NFBPagingAccessors(paging)) {
-        @try { NFBSetPagingEnabled(paging, s.originalPagingEnabled.boolValue); }
-        @catch (__unused NSException *ex) {}
-    }
-    s.pagingController = nil;
-    s.originalPagingEnabled = nil;
     NFBRestoreBar(s);
     for (UIScrollView *sv in s.scrolls.keyEnumerator.allObjects)
         sv.scrollEnabled = [[s.scrolls objectForKey:sv] boolValue];
@@ -331,6 +324,13 @@ static void NFBRestoreExplore(NFBExploreNativeState *s) {
     for (UIGestureRecognizer *g in s.gestures.keyEnumerator.allObjects)
         g.enabled = [[s.gestures objectForKey:g] boolValue];
     [s.gestures removeAllObjects];
+    UIViewController *paging = s.pagingController;
+    if (paging && s.originalPagingEnabled && NFBPagingAccessors(paging)) {
+        @try { NFBSetPagingEnabled(paging, s.originalPagingEnabled.boolValue); }
+        @catch (__unused NSException *ex) {}
+    }
+    s.pagingController = nil;
+    s.originalPagingEnabled = nil;
 }
 
 static void NFBExploreReason(NFBExploreNativeState *s, NSString *reason) {
@@ -464,12 +464,6 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             if (s.attempts >= 2) {
                 NFBExploreReason(s, @"Native page selection could not be confirmed; left unchanged"); return;
             }
-            id<UICollectionViewDelegate> delegate = cv.delegate;
-            if (![delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)] ||
-                ([delegate respondsToSelector:@selector(collectionView:shouldSelectItemAtIndexPath:)] &&
-                 ![delegate collectionView:cv shouldSelectItemAtIndexPath:ip])) {
-                NFBExploreReason(s, @"Native tab selection callback unavailable"); return;
-            }
             if (!s.attempts) s.beforeID = selectedID;
             s.attempts++;
             // On returning to Explore, use the previously confirmed native
@@ -486,6 +480,12 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
                                dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
                 return;
             }
+            id<UICollectionViewDelegate> delegate = cv.delegate;
+            if (![delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)] ||
+                ([delegate respondsToSelector:@selector(collectionView:shouldSelectItemAtIndexPath:)] &&
+                 ![delegate collectionView:cv shouldSelectItemAtIndexPath:ip])) {
+                NFBExploreReason(s, @"Native tab selection callback unavailable"); return;
+            }
             // UIKit does not send didSelect for a programmatic selection.
             // Use the actual collection's native delegate, not a guessed
             // private Swift method or an artificial page index mapping.
@@ -501,6 +501,11 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         s.pageVerified = YES;
         s.attempts = 0;
         s.beforeID = nil;
+        // Snapshot UIKit state before the native setter can change it.
+        for (UIScrollView *sv in [pagerScrolls arrayByAddingObject:cv])
+            if (![s.scrolls objectForKey:sv]) [s.scrolls setObject:@(sv.scrollEnabled) forKey:sv];
+        for (UIGestureRecognizer *g in pagerGestures)
+            if (![s.gestures objectForKey:g]) [s.gestures setObject:@(g.enabled) forKey:g];
         if (nativePaging) {
             if (s.pagingController != segmented) {
                 if (s.pagingController && s.originalPagingEnabled && NFBPagingAccessors(s.pagingController))
@@ -515,11 +520,9 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         // existing collection/data source untouched.
         NFBSuppressBar(s);
         for (UIScrollView *sv in [pagerScrolls arrayByAddingObject:cv]) {
-            if (![s.scrolls objectForKey:sv]) [s.scrolls setObject:@(sv.scrollEnabled) forKey:sv];
             if (sv.scrollEnabled) sv.scrollEnabled = NO;
         }
         for (UIGestureRecognizer *g in pagerGestures) {
-            if (![s.gestures objectForKey:g]) [s.gestures setObject:@(g.enabled) forKey:g];
             if (g.enabled) g.enabled = NO;
         }
         NFBExploreReason(s, @"Native Trending page confirmed; entire Explore tab bar and horizontal paging disabled");
