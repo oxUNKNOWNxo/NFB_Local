@@ -1,0 +1,442 @@
+#import "HideUI.h"
+
+// Use the native Explore tab bar observed in X 12.46.1. Never rewrite
+// Swift array storage, global collection counts, or other screens' data sources.
+static char NFBExploreGuideKey;
+static char NFBExploreBarKey;
+
+@interface NFBExploreNativeState : NSObject
+@property(nonatomic, weak) UIViewController *guide;
+@property(nonatomic, weak) UIView *bar;
+@property(nonatomic, weak) UICollectionView *collection;
+@property(nonatomic, strong) NSMapTable<UIView *, NSNumber *> *masked;
+@property(nonatomic, strong) NSMapTable<UIScrollView *, NSNumber *> *scrolls;
+@property(nonatomic, strong) NSMapTable<UIGestureRecognizer *, NSNumber *> *gestures;
+@property(nonatomic, copy) NSString *lastReason;
+@property(nonatomic, copy) NSString *beforeID;
+@property(nonatomic, copy) NSString *verifiedID;
+@property(nonatomic) NSInteger target;
+@property(nonatomic) NSInteger count;
+@property(nonatomic) NSUInteger attempts;
+@property(nonatomic) BOOL scheduled;
+@property(nonatomic) BOOL applying;
+@end
+
+@implementation NFBExploreNativeState
+- (instancetype)init {
+    if ((self = [super init])) {
+        _masked = [NSMapTable weakToStrongObjectsMapTable];
+        _scrolls = [NSMapTable weakToStrongObjectsMapTable];
+        _gestures = [NSMapTable weakToStrongObjectsMapTable];
+        _target = NSNotFound;
+    }
+    return self;
+}
+@end
+
+static BOOL NFBExploreEnabled(void) {
+    return [BHTSettings boolForKey:@"explore_trending_only"];
+}
+
+static BOOL NFBIsNamedClass(id object, NSString *name) {
+    Class cls = NSClassFromString(name);
+    return object && ((cls && [object isKindOfClass:cls]) ||
+                      [NSStringFromClass([object class]) isEqualToString:name]);
+}
+
+static BOOL NFBGuideVisible(UIViewController *guide) {
+    if (!guide || !guide.isViewLoaded || !guide.viewIfLoaded.window) return NO;
+    UINavigationController *nav = guide.navigationController;
+    if (!NFBIsNamedClass(nav, @"T1GuideNavigationController")) return NO;
+    // The Explore root must be the visible navigation destination, not a
+    // search-results controller pushed on top of it.
+    for (UIViewController *v = guide; v; v = v.parentViewController) {
+        if (v == nav.topViewController) return YES;
+        if (v == nav) break;
+    }
+    return NO;
+}
+
+static UIView *NFBFindBar(UIView *view, NSUInteger depth) {
+    if (!view || !depth) return nil;
+    if (NFBIsNamedClass(view, @"TFNUISwift.LegacySegmentedTabBarView")) return view;
+    for (UIView *sub in view.subviews) {
+        UIView *found = NFBFindBar(sub, depth - 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void NFBFindCollections(UIView *view, NSMutableArray *out, NSUInteger depth) {
+    if (!view || !depth) return;
+    if ([view isKindOfClass:UICollectionView.class]) {
+        [out addObject:view];
+        return;
+    }
+    for (UIView *sub in view.subviews) NFBFindCollections(sub, out, depth - 1);
+}
+
+static void NFBFindSegmented(UIViewController *vc, NSMutableArray *out, NSUInteger depth) {
+    if (!vc || !depth) return;
+    if (NFBIsNamedClass(vc, @"TFNUISwift.LegacySegmentedViewController")) {
+        [out addObject:vc];
+        return;
+    }
+    for (UIViewController *child in vc.childViewControllers)
+        NFBFindSegmented(child, out, depth - 1);
+}
+
+// Object return values and integer return values must match their ABI. Do not
+// use KVC on private Swift storage or inspect arbitrary memory.
+static NSString *NFBSelectedID(UIViewController *guide) {
+    SEL sel = NSSelectorFromString(@"selectedTabID");
+    NSMethodSignature *sig = [guide methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments != 2 || sig.methodReturnType[0] != '@') return nil;
+    id value = ((id (*)(id, SEL))objc_msgSend)(guide, sel);
+    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
+}
+
+static NSInteger NFBCurrentIndex(UIViewController *segmented) {
+    SEL sel = NSSelectorFromString(@"currentIndex");
+    NSMethodSignature *sig = [segmented methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments != 2 ||
+        strcmp(sig.methodReturnType, @encode(NSInteger)) != 0) return NSNotFound;
+    return ((NSInteger (*)(id, SEL))objc_msgSend)(segmented, sel);
+}
+
+static BOOL NFBTrendingTitle(NSString *s) {
+    if (![s isKindOfClass:NSString.class]) return NO;
+    NSString *t = [[s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    // Accessibility sometimes appends "tab, 2 of 5" to the displayed label.
+    for (NSString *name in @[@"トレンド", @"trending", @"trends"]) {
+        if ([t isEqualToString:name] || [t hasPrefix:[name stringByAppendingString:@","]] ||
+            [t hasPrefix:[name stringByAppendingString:@"、"]] ||
+            [t hasPrefix:[name stringByAppendingString:@"\n"]]) return YES;
+    }
+    return NO;
+}
+
+static BOOL NFBCellTitle(UIView *v, NSUInteger depth, BOOL *hasLabel) {
+    if (!v || !depth) return NO;
+    NSString *label = v.accessibilityLabel;
+    if (label.length) {
+        *hasLabel = YES;
+        if (NFBTrendingTitle(label)) return YES;
+    }
+    if ([v isKindOfClass:UILabel.class]) {
+        NSString *title = ((UILabel *)v).text;
+        if (title.length) {
+            *hasLabel = YES;
+            if (NFBTrendingTitle(title)) return YES;
+        }
+    }
+    for (UIView *sub in v.subviews)
+        if (NFBCellTitle(sub, depth - 1, hasLabel)) return YES;
+    return NO;
+}
+
+static NSInteger NFBTrendIndex(UICollectionView *cv, NSInteger count) {
+    NSInteger match = NSNotFound;
+    BOOL secondHasLabel = NO;
+    BOOL secondPresent = NO;
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (!NFBIsNamedClass(cell, @"TFNUISwift.LegacySegmentedTabCell")) return NSNotFound;
+        NSIndexPath *ip = [cv indexPathForCell:cell];
+        if (!ip || ip.section != 0 || ip.item >= count) continue;
+        BOOL hasLabel = NO;
+        if (NFBCellTitle(cell, 6, &hasLabel)) {
+            if (match != NSNotFound && match != ip.item) return NSNotFound;
+            match = ip.item;
+        }
+        if (ip.item == 1) {
+            secondPresent = YES;
+            secondHasLabel = hasLabel;
+        }
+    }
+    if (match != NSNotFound) return match;
+    // The supplied device screenshots establish the second tab on 12.46.1.
+    // Only use that fallback if its real cell exists and has NO readable title.
+    // Do not guess on other host versions or override a contradictory title.
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if ([version isEqualToString:@"12.46.1"] && count >= 3 &&
+        secondPresent && !secondHasLabel) return 1;
+    return NSNotFound;
+}
+
+static UIViewController *NFBViewOwner(UIView *view) {
+    UIResponder *r = view;
+    for (NSUInteger i = 0; r && i < 40; ++i, r = r.nextResponder)
+        if ([r isKindOfClass:UIViewController.class]) return (UIViewController *)r;
+    return nil;
+}
+
+static void NFBPagerScrolls(UIView *v, UIViewController *owner, NSMutableArray *out, NSUInteger depth) {
+    if (!v || !depth || NFBViewOwner(v) != owner) return;
+    if ([v isKindOfClass:UIScrollView.class] &&
+        ![v isKindOfClass:UITableView.class] && ![v isKindOfClass:UICollectionView.class]) {
+        UIScrollView *sv = (UIScrollView *)v;
+        if (sv.pagingEnabled ||
+            [NSStringFromClass(sv.class) containsString:@"QueuingScrollView"]) {
+            [out addObject:sv];
+            return;
+        }
+    }
+    for (UIView *sub in v.subviews) NFBPagerScrolls(sub, owner, out, depth - 1);
+}
+
+static void NFBFindPageControls(UIViewController *vc, NSMutableArray *scrolls,
+                                NSMutableArray *gestures, NSUInteger depth) {
+    if (!vc || !depth) return;
+    if ([vc isKindOfClass:UIPageViewController.class]) {
+        if (vc.isViewLoaded) NFBPagerScrolls(vc.viewIfLoaded, vc, scrolls, 4);
+        for (UIGestureRecognizer *g in ((UIPageViewController *)vc).gestureRecognizers)
+            if ([g isKindOfClass:UIPanGestureRecognizer.class]) [gestures addObject:g];
+        return; // Do not descend into the actual feed pages.
+    }
+    // Only follow the native segmented container and its immediate pager
+    // children, not arbitrary timeline scroll views or media carousels.
+    if (NFBIsNamedClass(vc, @"TFNUISwift.LegacySegmentedViewController")) {
+        if (vc.isViewLoaded) NFBPagerScrolls(vc.viewIfLoaded, vc, scrolls, 5);
+        for (UIViewController *child in vc.childViewControllers) {
+            if ([child isKindOfClass:UIPageViewController.class])
+                NFBFindPageControls(child, scrolls, gestures, depth - 1);
+        }
+    }
+}
+
+static void NFBRestoreCell(NFBExploreNativeState *s, UIView *v) {
+    NSNumber *saved = [s.masked objectForKey:v];
+    if (!saved) return;
+    NSUInteger flags = saved.unsignedIntegerValue;
+    v.hidden = (flags & 1) != 0;
+    v.userInteractionEnabled = (flags & 2) != 0;
+    v.accessibilityElementsHidden = (flags & 4) != 0;
+    [s.masked removeObjectForKey:v];
+}
+
+static void NFBRestoreExplore(NFBExploreNativeState *s) {
+    for (UIView *v in s.masked.keyEnumerator.allObjects) NFBRestoreCell(s, v);
+    for (UIScrollView *sv in s.scrolls.keyEnumerator.allObjects)
+        sv.scrollEnabled = [[s.scrolls objectForKey:sv] boolValue];
+    [s.scrolls removeAllObjects];
+    for (UIGestureRecognizer *g in s.gestures.keyEnumerator.allObjects)
+        g.enabled = [[s.gestures objectForKey:g] boolValue];
+    [s.gestures removeAllObjects];
+}
+
+static void NFBExploreReason(NFBExploreNativeState *s, NSString *reason) {
+    if (![s.lastReason isEqualToString:reason]) {
+        s.lastReason = reason;
+        // Only fixed diagnostic messages: never log account data, titles,
+        // selected server identifiers or user search text.
+        NSLog(@"[NFB_Local Explore] %@", reason);
+    }
+}
+
+static void NFBResetSelection(NFBExploreNativeState *s) {
+    s.target = NSNotFound;
+    s.count = 0;
+    s.attempts = 0;
+    s.beforeID = nil;
+    s.verifiedID = nil;
+}
+
+static void NFBExploreSchedule(NFBExploreNativeState *s);
+
+static void NFBApplyExplore(NFBExploreNativeState *s) {
+    if (!s || s.applying) return;
+    s.applying = YES;
+    @try {
+        UIViewController *guide = s.guide;
+        if (!NFBExploreEnabled() || !NFBGuideVisible(guide)) {
+            NFBRestoreExplore(s);
+            NFBResetSelection(s);
+            return;
+        }
+        SEL accessorySelector = NSSelectorFromString(@"tfn_navigationBarAccessoryView");
+        NSMethodSignature *sig = [guide methodSignatureForSelector:accessorySelector];
+        if (!sig || sig.numberOfArguments != 2 || sig.methodReturnType[0] != '@') {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Explore accessory API unavailable"); return;
+        }
+        id accessory = ((id (*)(id, SEL))objc_msgSend)(guide, accessorySelector);
+        UIView *bar = [accessory isKindOfClass:UIView.class] ? NFBFindBar(accessory, 8) : nil;
+        if (!bar || !bar.window) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Waiting for native Explore tab bar"); return;
+        }
+        NSMutableArray *collections = [NSMutableArray array];
+        NFBFindCollections(bar, collections, 8);
+        if (collections.count != 1) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Native tab collection not uniquely identified"); return;
+        }
+        UICollectionView *cv = collections.firstObject;
+        if (s.bar != bar || s.collection != cv) {
+            NFBRestoreExplore(s);
+            if (s.bar) objc_setAssociatedObject(s.bar, &NFBExploreBarKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            s.bar = bar;
+            s.collection = cv;
+            objc_setAssociatedObject(bar, &NFBExploreBarKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NFBResetSelection(s);
+        }
+        if (!cv.dataSource || !cv.delegate || cv.numberOfSections != 1) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Waiting for native tab data source"); return;
+        }
+        NSInteger count = [cv numberOfItemsInSection:0];
+        if (count < 2 || count > 24) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Unsupported native tab count"); return;
+        }
+        NSInteger index = NFBTrendIndex(cv, count);
+        if (index == NSNotFound) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Trending tab identity not confirmed"); return;
+        }
+        if (s.target != index || s.count != count) {
+            NFBRestoreExplore(s); NFBResetSelection(s);
+            s.target = index; s.count = count;
+        }
+
+        NSMutableArray *segments = [NSMutableArray array];
+        NFBFindSegmented(guide, segments, 9);
+        if (segments.count != 1) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Explore page container not uniquely identified"); return;
+        }
+        UIViewController *segmented = segments.firstObject;
+        NSMutableArray *pagerScrolls = [NSMutableArray array];
+        NSMutableArray *pagerGestures = [NSMutableArray array];
+        NFBFindPageControls(segmented, pagerScrolls, pagerGestures, 3);
+        if (!pagerScrolls.count && !pagerGestures.count) {
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Explore horizontal pager not identified"); return;
+        }
+        NSIndexPath *ip = [NSIndexPath indexPathForItem:index inSection:0];
+        NSInteger current = NFBCurrentIndex(segmented);
+        NSString *selectedID = NFBSelectedID(guide);
+        BOOL uiSelected = [cv.indexPathsForSelectedItems containsObject:ip];
+        BOOL pageConfirmed = current == index;
+        if (current == NSNotFound && uiSelected && selectedID.length) {
+            pageConfirmed = s.verifiedID ? [s.verifiedID isEqualToString:selectedID] :
+                (!s.attempts || (s.beforeID.length && ![s.beforeID isEqualToString:selectedID]));
+        }
+
+        if (!pageConfirmed) {
+            NFBRestoreExplore(s);
+            if (s.attempts >= 2) {
+                NFBExploreReason(s, @"Native page selection could not be confirmed; left unchanged"); return;
+            }
+            id<UICollectionViewDelegate> delegate = cv.delegate;
+            if (![delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)] ||
+                ([delegate respondsToSelector:@selector(collectionView:shouldSelectItemAtIndexPath:)] &&
+                 ![delegate collectionView:cv shouldSelectItemAtIndexPath:ip])) {
+                NFBExploreReason(s, @"Native tab selection callback unavailable"); return;
+            }
+            if (!s.attempts) s.beforeID = selectedID;
+            s.attempts++;
+            // UIKit does not send didSelect for a programmatic selection.
+            // Use the actual collection's native delegate, not a guessed
+            // private Swift method or an artificial page index mapping.
+            [cv selectItemAtIndexPath:ip animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+            [delegate collectionView:cv didSelectItemAtIndexPath:ip];
+            NFBExploreReason(s, @"Requested native Trending selection");
+            __weak NFBExploreNativeState *weak = s;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
+            return;
+        }
+        s.verifiedID = selectedID;
+        // Only after the native page is confirmed: hide the other real cells
+        // and disable scrolling on the precise horizontal page container.
+        for (UICollectionViewCell *cell in cv.visibleCells) {
+            NSIndexPath *path = [cv indexPathForCell:cell];
+            if (!path || [path isEqual:ip]) {
+                NFBRestoreCell(s, cell);
+                continue;
+            }
+            if (![s.masked objectForKey:cell]) {
+                NSUInteger flags = (cell.hidden ? 1 : 0) |
+                    (cell.userInteractionEnabled ? 2 : 0) | (cell.accessibilityElementsHidden ? 4 : 0);
+                [s.masked setObject:@(flags) forKey:cell];
+            }
+            if (!cell.hidden) cell.hidden = YES;
+            if (cell.userInteractionEnabled) cell.userInteractionEnabled = NO;
+            if (!cell.accessibilityElementsHidden) cell.accessibilityElementsHidden = YES;
+        }
+        for (UIScrollView *sv in [pagerScrolls arrayByAddingObject:cv]) {
+            if (![s.scrolls objectForKey:sv]) [s.scrolls setObject:@(sv.scrollEnabled) forKey:sv];
+            if (sv.scrollEnabled) sv.scrollEnabled = NO;
+        }
+        for (UIGestureRecognizer *g in pagerGestures) {
+            if (![s.gestures objectForKey:g]) [s.gestures setObject:@(g.enabled) forKey:g];
+            if (g.enabled) g.enabled = NO;
+        }
+        NFBExploreReason(s, @"Native Trending page confirmed; other tabs and horizontal paging disabled");
+    } @catch (__unused NSException *ex) {
+        NFBRestoreExplore(s);
+        NFBExploreReason(s, @"Native Explore API exception; restored normal presentation");
+    } @finally {
+        s.applying = NO;
+    }
+}
+
+static void NFBExploreSchedule(NFBExploreNativeState *s) {
+    if (!s || s.scheduled || s.applying) return;
+    s.scheduled = YES;
+    __weak NFBExploreNativeState *weak = s;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NFBExploreNativeState *state = weak;
+        state.scheduled = NO;
+        NFBApplyExplore(state);
+    });
+}
+
+static NFBExploreNativeState *NFBState(UIViewController *guide) {
+    NFBExploreNativeState *s = objc_getAssociatedObject(guide, &NFBExploreGuideKey);
+    if (!s && NFBExploreEnabled()) {
+        s = [NFBExploreNativeState new];
+        s.guide = guide;
+        objc_setAssociatedObject(guide, &NFBExploreGuideKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return s;
+}
+
+%group NFBExploreNative
+%hook NFBExploreGuide
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    NFBExploreNativeState *s = NFBState((UIViewController *)self);
+    if (!s) return;
+    NFBResetSelection(s);
+    NFBExploreSchedule(s);
+    __weak NFBExploreNativeState *weak = s;
+    for (NSNumber *delay in @[@0.2, @0.7, @1.5, @3.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
+    }
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    NFBExploreSchedule(NFBState((UIViewController *)self));
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    NFBExploreNativeState *s = objc_getAssociatedObject(self, &NFBExploreGuideKey);
+    NFBRestoreExplore(s);
+    NFBResetSelection(s);
+}
+%end
+
+%hook NFBExploreBar
+- (void)layoutSubviews {
+    %orig;
+    NFBExploreSchedule(objc_getAssociatedObject(self, &NFBExploreBarKey));
+}
+%end
+%end
+
+%ctor {
+    @autoreleasepool {
+        Class guide = NSClassFromString(@"T1TwitterSwift.GuideContainerViewController");
+        if (!guide) guide = NSClassFromString(@"_TtC14T1TwitterSwift28GuideContainerViewController");
+        Class bar = NSClassFromString(@"TFNUISwift.LegacySegmentedTabBarView");
+        if (guide && bar && [guide isSubclassOfClass:UIViewController.class] &&
+            [bar isSubclassOfClass:UIView.class]) {
+            %init(NFBExploreNative, NFBExploreGuide=guide, NFBExploreBar=bar);
+        }
+    }
+}
