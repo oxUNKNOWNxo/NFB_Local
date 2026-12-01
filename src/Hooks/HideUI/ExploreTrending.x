@@ -9,7 +9,12 @@ static char NFBExploreBarKey;
 @property(nonatomic, weak) UIViewController *guide;
 @property(nonatomic, weak) UIView *bar;
 @property(nonatomic, weak) UICollectionView *collection;
-@property(nonatomic, strong) NSMapTable<UIView *, NSNumber *> *masked;
+@property(nonatomic) BOOL barSuppressed;
+@property(nonatomic) BOOL originalBarHidden;
+@property(nonatomic) BOOL originalBarInteraction;
+@property(nonatomic) BOOL originalBarAccessibilityHidden;
+@property(nonatomic) BOOL pageVerified;
+@property(nonatomic) BOOL active;
 @property(nonatomic, strong) NSMapTable<UIScrollView *, NSNumber *> *scrolls;
 @property(nonatomic, strong) NSMapTable<UIGestureRecognizer *, NSNumber *> *gestures;
 @property(nonatomic, weak) UIViewController *pagingController;
@@ -27,7 +32,6 @@ static char NFBExploreBarKey;
 @implementation NFBExploreNativeState
 - (instancetype)init {
     if ((self = [super init])) {
-        _masked = [NSMapTable weakToStrongObjectsMapTable];
         _scrolls = [NSMapTable weakToStrongObjectsMapTable];
         _gestures = [NSMapTable weakToStrongObjectsMapTable];
         _target = NSNotFound;
@@ -57,6 +61,23 @@ static BOOL NFBGuideVisible(UIViewController *guide) {
         if (v == nav) break;
     }
     return NO;
+}
+
+static BOOL NFBIsGuide(id vc) {
+    return NFBIsNamedClass(vc, @"T1TwitterSwift.GuideContainerViewController") ||
+           NFBIsNamedClass(vc, @"_TtC14T1TwitterSwift28GuideContainerViewController");
+}
+
+static UIViewController *NFBFindGuide(UIViewController *vc, NSUInteger depth) {
+    if (!vc || !depth) return nil;
+    if (NFBIsGuide(vc)) return vc;
+    UIViewController *result = nil;
+    for (UIViewController *child in vc.childViewControllers) {
+        UIViewController *found = NFBFindGuide(child, depth - 1);
+        if (found && result && result != found) return nil;
+        if (found) result = found;
+    }
+    return result;
 }
 
 static UIView *NFBFindBar(UIView *view, NSUInteger depth) {
@@ -251,14 +272,48 @@ static void NFBFindPageControls(UIViewController *vc, NSMutableArray *scrolls,
     }
 }
 
-static void NFBRestoreCell(NFBExploreNativeState *s, UIView *v) {
-    NSNumber *saved = [s.masked objectForKey:v];
-    if (!saved) return;
-    NSUInteger flags = saved.unsignedIntegerValue;
-    v.hidden = (flags & 1) != 0;
-    v.userInteractionEnabled = (flags & 2) != 0;
-    v.accessibilityElementsHidden = (flags & 4) != 0;
-    [s.masked removeObjectForKey:v];
+// Keep the native tab data intact; suppress the complete verified Explore
+// accessory rather than individual reusable tab cells. Only this bar is
+// touched, so a later tab reload cannot make its cells or indicator visible.
+static BOOL NFBSuppressingBar(UIView *bar) {
+    NFBExploreNativeState *s = objc_getAssociatedObject(bar, &NFBExploreBarKey);
+    return s && s.bar == bar && s.barSuppressed && s.pageVerified &&
+        s.active && NFBExploreEnabled() && NFBGuideVisible(s.guide);
+}
+
+static void NFBInvalidateBarLayout(UIView *bar, UIViewController *guide) {
+    [bar invalidateIntrinsicContentSize];
+    [bar.superview setNeedsLayout];
+    [guide.navigationController.navigationBar setNeedsLayout];
+    [guide.viewIfLoaded setNeedsLayout];
+}
+
+static void NFBRestoreBar(NFBExploreNativeState *s) {
+    if (!s.barSuppressed) return;
+    UIView *bar = s.bar;
+    // Disable the scoped setHidden guard before restoring native state.
+    s.barSuppressed = NO;
+    if (!bar) return;
+    bar.hidden = s.originalBarHidden;
+    bar.userInteractionEnabled = s.originalBarInteraction;
+    bar.accessibilityElementsHidden = s.originalBarAccessibilityHidden;
+    NFBInvalidateBarLayout(bar, s.guide);
+}
+
+static void NFBSuppressBar(NFBExploreNativeState *s) {
+    UIView *bar = s.bar;
+    if (!bar || !s.pageVerified || !s.active) return;
+    BOOL changed = !s.barSuppressed;
+    if (changed) {
+        s.originalBarHidden = bar.hidden;
+        s.originalBarInteraction = bar.userInteractionEnabled;
+        s.originalBarAccessibilityHidden = bar.accessibilityElementsHidden;
+        s.barSuppressed = YES;
+    }
+    if (!bar.hidden) bar.hidden = YES;
+    if (bar.userInteractionEnabled) bar.userInteractionEnabled = NO;
+    if (!bar.accessibilityElementsHidden) bar.accessibilityElementsHidden = YES;
+    if (changed) NFBInvalidateBarLayout(bar, s.guide);
 }
 
 static void NFBRestoreExplore(NFBExploreNativeState *s) {
@@ -269,7 +324,7 @@ static void NFBRestoreExplore(NFBExploreNativeState *s) {
     }
     s.pagingController = nil;
     s.originalPagingEnabled = nil;
-    for (UIView *v in s.masked.keyEnumerator.allObjects) NFBRestoreCell(s, v);
+    NFBRestoreBar(s);
     for (UIScrollView *sv in s.scrolls.keyEnumerator.allObjects)
         sv.scrollEnabled = [[s.scrolls objectForKey:sv] boolValue];
     [s.scrolls removeAllObjects];
@@ -293,6 +348,7 @@ static void NFBResetSelection(NFBExploreNativeState *s) {
     s.attempts = 0;
     s.beforeID = nil;
     s.verifiedID = nil;
+    s.pageVerified = NO;
 }
 
 static void NFBExploreSchedule(NFBExploreNativeState *s);
@@ -302,9 +358,16 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
     s.applying = YES;
     @try {
         UIViewController *guide = s.guide;
-        if (!NFBExploreEnabled() || !NFBGuideVisible(guide)) {
+        if (!NFBExploreEnabled()) {
             NFBRestoreExplore(s);
             NFBResetSelection(s);
+            return;
+        }
+        if (!s.active || !NFBGuideVisible(guide)) {
+            // The same guide can temporarily disappear when opening a
+            // search result or switching the bottom navigation tab.
+            // Restore UI state, but preserve the verified page identity.
+            NFBRestoreExplore(s);
             return;
         }
         SEL accessorySelector = NSSelectorFromString(@"tfn_navigationBarAccessoryView");
@@ -326,10 +389,14 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         if (s.bar != bar || s.collection != cv) {
             NFBRestoreExplore(s);
             if (s.bar) objc_setAssociatedObject(s.bar, &NFBExploreBarKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSString *previousID = s.verifiedID;
             s.bar = bar;
             s.collection = cv;
             objc_setAssociatedObject(bar, &NFBExploreBarKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             NFBResetSelection(s);
+            // A freshly created bar must identify its own Trending cell;
+            // the previously verified native page ID remains useful.
+            s.verifiedID = previousID;
         }
         if (!cv.dataSource || !cv.delegate || cv.numberOfSections != 1) {
             NFBRestoreExplore(s); NFBExploreReason(s, @"Waiting for native tab data source"); return;
@@ -338,13 +405,26 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         if (count < 2 || count > 24) {
             NFBRestoreExplore(s); NFBExploreReason(s, @"Unsupported native tab count"); return;
         }
+        NSString *selectedID = NFBSelectedID(guide);
         NSInteger index = NFBTrendIndex(cv, count);
+        if (index == NSNotFound && s.pageVerified && s.count == count &&
+            s.target >= 0 && s.target < count &&
+            (!s.verifiedID.length || !selectedID.length ||
+             [s.verifiedID isEqualToString:selectedID])) {
+            // Hidden/collapsed bars need not have laid-out visible cells.
+            // Keep the prior identity only for the same collection and count.
+            // Native page confirmation below is still mandatory.
+            index = s.target;
+        }
         if (index == NSNotFound) {
-            NFBRestoreExplore(s); NFBExploreReason(s, @"Trending tab identity not confirmed"); return;
+            NFBRestoreExplore(s); NFBExploreReason(s, @"Waiting for Trending tab identity"); return;
         }
         if (s.target != index || s.count != count) {
-            NFBRestoreExplore(s); NFBResetSelection(s);
+            NFBRestoreExplore(s);
+            NSString *previousID = s.verifiedID;
+            NFBResetSelection(s);
             s.target = index; s.count = count;
+            s.verifiedID = previousID;
         }
 
         NSMutableArray *segments = [NSMutableArray array];
@@ -365,13 +445,19 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
         NSInteger current = NFBCurrentIndex(segmented);
         if (current == NSNotFound && pagers.count == 1)
             current = NFBCurrentIndex(pagers.firstObject);
-        NSString *selectedID = NFBSelectedID(guide);
         BOOL uiSelected = [cv.indexPathsForSelectedItems containsObject:ip];
+        BOOL verifiedIDMatches = s.verifiedID.length && [s.verifiedID isEqualToString:selectedID];
         BOOL pageConfirmed = current == index;
-        if (current == NSNotFound && uiSelected && selectedID.length) {
-            pageConfirmed = s.verifiedID ? [s.verifiedID isEqualToString:selectedID] :
-                (s.attempts && s.beforeID.length && ![s.beforeID isEqualToString:selectedID]);
+        if (current == NSNotFound && selectedID.length) {
+            // The same native ID is sufficient after a fresh label match
+            // or a prior verified target on this collection. UICollectionView
+            // may have no selected item while its accessory is hidden.
+            pageConfirmed = verifiedIDMatches ||
+                (uiSelected && s.attempts && s.beforeID.length &&
+                 ![s.beforeID isEqualToString:selectedID]);
         }
+        if (s.verifiedID.length && selectedID.length && !verifiedIDMatches &&
+            s.pageVerified && !uiSelected) pageConfirmed = NO;
 
         if (!pageConfirmed) {
             NFBRestoreExplore(s);
@@ -386,6 +472,20 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             }
             if (!s.attempts) s.beforeID = selectedID;
             s.attempts++;
+            // On returning to Explore, use the previously confirmed native
+            // tab identifier first; it survives tab cell reconstruction.
+            SEL selectID = NSSelectorFromString(@"setSelectedTabID:");
+            NSMethodSignature *idSig = [guide methodSignatureForSelector:selectID];
+            if (s.verifiedID.length && !verifiedIDMatches && idSig &&
+                idSig.numberOfArguments == 3 && idSig.methodReturnType[0] == 'v' &&
+                [idSig getArgumentTypeAtIndex:2][0] == '@' && s.attempts == 1) {
+                ((void (*)(id, SEL, id))objc_msgSend)(guide, selectID, s.verifiedID);
+                NFBExploreReason(s, @"Restoring verified native Trending page");
+                __weak NFBExploreNativeState *weak = s;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
+                return;
+            }
             // UIKit does not send didSelect for a programmatic selection.
             // Use the actual collection's native delegate, not a guessed
             // private Swift method or an artificial page index mapping.
@@ -397,13 +497,10 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
                            dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
             return;
         }
-        s.verifiedID = selectedID;
-        // Restore reused/off-screen cells before suppressing the current
-        // visible siblings; a cell's original state belongs to its reuse cycle.
-        for (UIView *v in s.masked.keyEnumerator.allObjects) {
-            NSIndexPath *path = [cv indexPathForCell:(UICollectionViewCell *)v];
-            if (!path || [path isEqual:ip]) NFBRestoreCell(s, v);
-        }
+        if (selectedID.length) s.verifiedID = selectedID;
+        s.pageVerified = YES;
+        s.attempts = 0;
+        s.beforeID = nil;
         if (nativePaging) {
             if (s.pagingController != segmented) {
                 if (s.pagingController && s.originalPagingEnabled && NFBPagingAccessors(s.pagingController))
@@ -413,23 +510,10 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             }
             if (NFBGetPagingEnabled(segmented)) NFBSetPagingEnabled(segmented, NO);
         }
-        // Only after the native page is confirmed: hide the other real cells
-        // and disable scrolling on the precise horizontal page container.
-        for (UICollectionViewCell *cell in cv.visibleCells) {
-            NSIndexPath *path = [cv indexPathForCell:cell];
-            if (!path || [path isEqual:ip]) {
-                NFBRestoreCell(s, cell);
-                continue;
-            }
-            if (![s.masked objectForKey:cell]) {
-                NSUInteger flags = (cell.hidden ? 1 : 0) |
-                    (cell.userInteractionEnabled ? 2 : 0) | (cell.accessibilityElementsHidden ? 4 : 0);
-                [s.masked setObject:@(flags) forKey:cell];
-            }
-            if (!cell.hidden) cell.hidden = YES;
-            if (cell.userInteractionEnabled) cell.userInteractionEnabled = NO;
-            if (!cell.accessibilityElementsHidden) cell.accessibilityElementsHidden = YES;
-        }
+        // Only after the native page is confirmed: suppress the entire
+        // Explore bar (including Trending and its indicator). Keep the
+        // existing collection/data source untouched.
+        NFBSuppressBar(s);
         for (UIScrollView *sv in [pagerScrolls arrayByAddingObject:cv]) {
             if (![s.scrolls objectForKey:sv]) [s.scrolls setObject:@(sv.scrollEnabled) forKey:sv];
             if (sv.scrollEnabled) sv.scrollEnabled = NO;
@@ -438,7 +522,7 @@ static void NFBApplyExplore(NFBExploreNativeState *s) {
             if (![s.gestures objectForKey:g]) [s.gestures setObject:@(g.enabled) forKey:g];
             if (g.enabled) g.enabled = NO;
         }
-        NFBExploreReason(s, @"Native Trending page confirmed; other tabs and horizontal paging disabled");
+        NFBExploreReason(s, @"Native Trending page confirmed; entire Explore tab bar and horizontal paging disabled");
     } @catch (__unused NSException *ex) {
         NFBRestoreExplore(s);
         NFBExploreReason(s, @"Native Explore API exception; restored normal presentation");
@@ -468,19 +552,50 @@ static NFBExploreNativeState *NFBState(UIViewController *guide) {
     return s;
 }
 
+static void NFBResumeGuide(UIViewController *guide, BOOL retry) {
+    NFBExploreNativeState *s = NFBState(guide);
+    if (!s) return;
+    s.active = YES;
+    if (retry) {
+        s.attempts = 0;
+        s.beforeID = nil;
+    }
+    // Apply synchronously where the root is already visible, before the
+    // first rendered frame after returning. Otherwise use lifecycle retries.
+    if (NFBGuideVisible(guide)) NFBApplyExplore(s);
+    NFBExploreSchedule(s);
+    if (retry) {
+        __weak NFBExploreNativeState *weak = s;
+        for (NSNumber *delay in @[@0.05, @0.2, @0.7, @1.5, @3.0, @5.0]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
+        }
+    }
+}
+
+static NFBExploreNativeState *NFBStateForBar(UIView *bar) {
+    NFBExploreNativeState *s = objc_getAssociatedObject(bar, &NFBExploreBarKey);
+    if (s) return s;
+    UIViewController *owner = NFBViewOwner(bar);
+    UINavigationController *nav = [owner isKindOfClass:UINavigationController.class] ?
+        (UINavigationController *)owner : owner.navigationController;
+    if (!NFBIsNamedClass(nav, @"T1GuideNavigationController")) return nil;
+    UIViewController *guide = NFBFindGuide(nav.topViewController, 7);
+    if (!guide) return nil;
+    s = NFBState(guide);
+    if (s && NFBGuideVisible(guide)) s.active = YES;
+    return s;
+}
+
 %group NFBExploreNative
 %hook NFBExploreGuide
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    NFBResumeGuide((UIViewController *)self, YES);
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    NFBExploreNativeState *s = NFBState((UIViewController *)self);
-    if (!s) return;
-    NFBResetSelection(s);
-    NFBExploreSchedule(s);
-    __weak NFBExploreNativeState *weak = s;
-    for (NSNumber *delay in @[@0.2, @0.7, @1.5, @3.0]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ NFBExploreSchedule(weak); });
-    }
+    NFBResumeGuide((UIViewController *)self, YES);
 }
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -489,15 +604,50 @@ static NFBExploreNativeState *NFBState(UIViewController *guide) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     NFBExploreNativeState *s = objc_getAssociatedObject(self, &NFBExploreGuideKey);
+    s.active = NO;
     NFBRestoreExplore(s);
-    NFBResetSelection(s);
+    // Do not discard the last verified native tab ID or collection identity.
 }
 %end
 
 %hook NFBExploreBar
+- (void)setHidden:(BOOL)hidden {
+    %orig(NFBSuppressingBar((UIView *)self) ? YES : hidden);
+}
+- (CGSize)intrinsicContentSize {
+    CGSize size = %orig;
+    if (NFBSuppressingBar((UIView *)self)) size.height = 0;
+    return size;
+}
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize result = %orig;
+    if (NFBSuppressingBar((UIView *)self)) result.height = 0;
+    return result;
+}
+- (void)didMoveToWindow {
+    %orig;
+    NFBExploreSchedule(NFBStateForBar((UIView *)self));
+}
 - (void)layoutSubviews {
     %orig;
-    NFBExploreSchedule(objc_getAssociatedObject(self, &NFBExploreBarKey));
+    NFBExploreSchedule(NFBStateForBar((UIView *)self));
+}
+%end
+
+%hook NFBExploreNav
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    UIViewController *guide = NFBFindGuide(((UINavigationController *)self).topViewController, 7);
+    if (guide && NFBGuideVisible(guide)) NFBResumeGuide(guide, YES);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIViewController *guide = NFBFindGuide(((UINavigationController *)self).topViewController, 7);
+    if (guide && NFBGuideVisible(guide)) {
+        NFBExploreNativeState *s = NFBState(guide);
+        if (s) s.active = YES;
+        NFBExploreSchedule(s);
+    }
 }
 %end
 %end
@@ -508,9 +658,10 @@ static NFBExploreNativeState *NFBState(UIViewController *guide) {
         if (!guide) guide = NSClassFromString(@"_TtC14T1TwitterSwift28GuideContainerViewController");
         Class bar = NSClassFromString(@"TFNUISwift.LegacySegmentedTabBarView");
         if (!bar) bar = NSClassFromString(@"_TtC10TFNUISwift25LegacySegmentedTabBarView");
-        if (guide && bar && [guide isSubclassOfClass:UIViewController.class] &&
-            [bar isSubclassOfClass:UIView.class]) {
-            %init(NFBExploreNative, NFBExploreGuide=guide, NFBExploreBar=bar);
+        Class nav = NSClassFromString(@"T1GuideNavigationController");
+        if (guide && bar && nav && [guide isSubclassOfClass:UIViewController.class] &&
+            [bar isSubclassOfClass:UIView.class] && [nav isSubclassOfClass:UINavigationController.class]) {
+            %init(NFBExploreNative, NFBExploreGuide=guide, NFBExploreBar=bar, NFBExploreNav=nav);
         }
     }
 }
