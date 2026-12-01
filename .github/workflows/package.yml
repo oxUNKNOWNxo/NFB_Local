@@ -85,7 +85,7 @@ jobs:
           for version in $SDK_LIST; do
             if [ ! -d "$THEOS/sdks/iPhoneOS${version}.sdk" ]; then missing+=("iPhoneOS${version}.sdk"); fi
           done
-          if [ "${#missing[@]}" -gt 0 ]; then
+          if [ -n "${missing[*]:-}" ]; then
             git clone -n --depth=1 --filter=tree:0 https://github.com/xybp888/iOS-SDKs ios-sdks
             cd ios-sdks
             git sparse-checkout set --no-cone "${missing[@]}"
