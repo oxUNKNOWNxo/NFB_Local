@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       sdk_version:
-        description: "SDK version"
-        default: "16.5"
-        required: true
+        description: "SDK version (blank = source Makefile)"
+        default: ""
+        required: false
         type: string
       target_version:
         description: "Target version"
@@ -55,24 +55,48 @@ jobs:
           path: theos
           submodules: recursive
 
+      - name: Resolve SDK versions
+        id: sdk-versions
+        env:
+          REQUESTED_SDK: ${{ inputs.sdk_version }}
+        run: |
+          set -euo pipefail
+          SOURCE_SDK=$(sed -nE 's/^[[:space:]]*TARGET[[:space:]]*:=[[:space:]]*iphone:clang:([0-9]+\.[0-9]+):.*/\1/p' main/Makefile | head -n1)
+          SDK_VERSION="${REQUESTED_SDK:-$SOURCE_SDK}"
+          [[ "$SDK_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "Could not resolve source SDK version." >&2; exit 1; }
+          # Always include 16.5 for legacy subprojects. CallessKit has its own TARGET.
+          SDK_LIST=$( { printf '%s\n' 16.5 "$SDK_VERSION"; if [ -f main/deps/CallessKit/Makefile ]; then sed -nE 's/^[[:space:]]*TARGET[[:space:]]*:=[[:space:]]*iphone:clang:([0-9]+\.[0-9]+):.*/\1/p' main/deps/CallessKit/Makefile; fi; } | sort -u | paste -sd ' ' - )
+          echo "version=$SDK_VERSION" >> "$GITHUB_OUTPUT"
+          echo "versions=$SDK_LIST" >> "$GITHUB_OUTPUT"
+          echo "cache_key=$(printf '%s' "$SDK_LIST" | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "Selected SDK: $SDK_VERSION; required SDKs: $SDK_LIST"
+
       - name: SDK cache
         id: sdk
         uses: actions/cache@v6
         with:
           path: theos/sdks/
-          key: ios-${{ inputs.sdk_version || '16.5' }}-sdk
+          key: ios-source-sdk-v2-${{ steps.sdk-versions.outputs.cache_key }}
 
       - name: SDK
-        if: steps.sdk.outputs.cache-hit != 'true'
         run: |
-          SDK_VERSION="${{ inputs.sdk_version || '16.5' }}"
-          git clone -n --depth=1 --filter=tree:0 https://github.com/theos/sdks/ sdks
-          cd sdks
-          git sparse-checkout set --no-cone "iPhoneOS${SDK_VERSION}.sdk"
-          git checkout
-          mv ./*.sdk "$THEOS/sdks"
+          set -euo pipefail
+          missing=()
+          for version in $SDK_LIST; do
+            if [ ! -d "$THEOS/sdks/iPhoneOS${version}.sdk" ]; then missing+=("iPhoneOS${version}.sdk"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            git clone -n --depth=1 --filter=tree:0 https://github.com/xybp888/iOS-SDKs ios-sdks
+            cd ios-sdks
+            git sparse-checkout set --no-cone "${missing[@]}"
+            git checkout
+            mkdir -p "$THEOS/sdks"
+            for sdk in "${missing[@]}"; do test -d "$sdk"; mv "$sdk" "$THEOS/sdks/"; done
+          fi
+          for version in $SDK_LIST; do test -d "$THEOS/sdks/iPhoneOS${version}.sdk"; done
         env:
           THEOS: ${{ github.workspace }}/theos
+          SDK_LIST: ${{ steps.sdk-versions.outputs.versions }}
 
       - name: Resolve base
         id: base
@@ -126,10 +150,10 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
           BUILD_DIR: ${{ github.workspace }}/ffmpeg-build
+          SDK_VERSION: ${{ steps.sdk-versions.outputs.version }}
         run: |
           set -euo pipefail
           cd main
-          SDK_VERSION="${{ inputs.sdk_version || '16.5' }}"
           TARGET_VERSION="${{ inputs.target_version || '15.0' }}"
           sed -i '' "s/^TARGET.*$/TARGET := iphone:clang:${SDK_VERSION}:${TARGET_VERSION}/" Makefile
           chmod +x deps/ffmpeg-kit-next/build-ffmpeg.sh
