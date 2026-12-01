@@ -65,12 +65,13 @@ jobs:
             case "$status" in
               R*|C*) IFS= read -r -d '' extra ;;
             esac
-            # Protect all local workflow definitions, including both sides of moves.
+            # Preserve reviewed local CI and the intentionally minimal public
+            # repository presentation. Check both sides of renames/copies.
             case "$path" in
-              .github/workflows|.github/workflows/*) echo "Skipping upstream workflow ($status): $path"; continue ;;
+              .github/workflows|.github/workflows/*|README|README.*|.github/README|.github/README.*|docs/README|docs/README.*|.github/FUNDING.yml|.github/ISSUE_TEMPLATE|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md|docs/CONTRIBUTING.md|docs/TRANSLATING.md|resources/AltSource-X.json|resources/AltSource.json|resources/icon_rounded.png|resources/x_icon_rounded.png|resources/badges|resources/badges/*|resources/contributing|resources/contributing/*|resources/main|resources/main/*|resources/settings|resources/settings/*|resources/timeline|resources/timeline/*) echo "Skipping excluded upstream path ($status): $path"; continue ;;
             esac
             case "$extra" in
-              .github/workflows|.github/workflows/*) echo "Skipping upstream workflow ($status): $path -> $extra"; continue ;;
+              .github/workflows|.github/workflows/*|README|README.*|.github/README|.github/README.*|docs/README|docs/README.*|.github/FUNDING.yml|.github/ISSUE_TEMPLATE|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md|docs/CONTRIBUTING.md|docs/TRANSLATING.md|resources/AltSource-X.json|resources/AltSource.json|resources/icon_rounded.png|resources/x_icon_rounded.png|resources/badges|resources/badges/*|resources/contributing|resources/contributing/*|resources/main|resources/main/*|resources/settings|resources/settings/*|resources/timeline|resources/timeline/*) echo "Skipping excluded upstream path ($status): $path -> $extra"; continue ;;
             esac
 
             case "$status" in
@@ -181,9 +182,8 @@ jobs:
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add -A
           # Fail closed even if a workflow change escaped the path filter.
-          if ! git diff --cached --quiet -- .github/workflows/; then
-            echo "Refusing to modify local GitHub Actions workflows during upstream sync:" >&2
-            git diff --cached --name-status -- .github/workflows/ >&2
+          if ! git diff --cached --quiet -- .github/workflows/ README 'README.*' .github/README '.github/README.*' docs/README 'docs/README.*' .github/FUNDING.yml .github/ISSUE_TEMPLATE/ .github/pull_request_template.md docs/CONTRIBUTING.md docs/TRANSLATING.md resources/AltSource-X.json resources/AltSource.json resources/icon_rounded.png resources/x_icon_rounded.png resources/badges/ resources/contributing/ resources/main/ resources/settings/ resources/timeline/; then
+            echo "Refusing to change excluded local CI or repository presentation paths during upstream sync." >&2
             exit 1
           fi
           if git diff --cached --quiet; then
