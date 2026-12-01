@@ -8,6 +8,17 @@
 ---
 
 
+## 0. 2026-12-01 7.4.2 検索画面限定のトレンド表示改修（候補）
+
+- 基準は7.4.1 / 公式v7.4.0 / X 12.46.1 / 上流統合済みSHA `67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78`。上流更新は今回行わず、ローカル修正だけ。
+- ユーザーのX 12.46.1実機FLEX画面で `TFNUISwift.LegacySegmentedTabBarView`（375×44pt）、`TFNUISwift.LegacySegmentedTabCell`（UICollectionViewCell、2番目のトレンドタブ98,0,106,44）、最近傍 `T1GuideNavigationController` を確認。private collection view subclassのFLEXでdataSourceが表示されず、参照オブジェクト探索はクラッシュしたため追加の実機解析は依頼しない。
+- 7.4.1の `HideUI.x` は旧版限定・推測されたdelegate/index remapのため12.46.1に無効。古い `T1URTGenericViewControllerCollection` フックを削除し、`src/Hooks/HideUI/ExploreTrending.x` へ独立実装。実際のGuide rootとnative accessory内の固有UICollectionViewに限定し、可視タブセルのアクセシビリティ/UILabelからトレンドを優先判定。読めない場合のみ実機確認済み12.46.1の2番目セルを条件付き利用。別の明示的なラベルがあれば推測しない。native delegateを通じてページ選択し、native currentIndex/selectedTabIDの変化を検査、固有の横ページコンテナを確認できた時だけ他のセルを隠してスワイプを止める。内部配列・他画面のdatasourceの直接書き換えはしない。設定無効時/離脱時には変更したview・scroll・gestureの値を戻し、未確認時は通常表示を保つ。トレンドページの実機動作は未確認。ログには固定理由だけを出力し、個人情報やサーバーIDは含めない。
+- バイナリ探索 run 46667888621 が長時間終了せず、対象シンボルのみ・step時間制限付きのrun 46672590645に切替。結果はActionsを確認。UIクラスは実機確認済みだが、native page containerの実際の構造やgetterの有無は実機未確認のため、判定失敗時はフィルタしない。
+- `explore_trending_only` のキーと `hide_trends` に優先する既存設定を維持。ホーム画面、通常の検索結果、起動時Following・ネイティブ返信等に変更なし。Package/Promote、公開設定、既存自動更新タスクは変更しない。7.4.2候補は `automation/upstream-v7-work-20261201-explore-native`。
+- ビルドや実機動作の成功を主張する前に対応Actionsと実際のTIPAを確認する。前の7.4.1は保持する。
+
+---
+
 ## 0. 2026-12-01 上流統合候補 7.4.1（昇格後の取り込み済み上流SHA）
 
 - ローカル版 7.4.1、公式リリース v7.4.0、ベースTwitter 12.46.1。取り込み対象上流 v7 SHA `67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78`（前回 `96ddcab55e58fa4d7f96224b0b2ee5ffe23a8ae4` から52コミット）。**本記録がmainに昇格した場合に限り、取り込み済み上流SHAを67aa4f6f20c2d5cf2ce16bd4ef2b63faa8197f78とする。** 現在の作業は `automation/upstream-v7-work-20261201-v740-sdk`。
