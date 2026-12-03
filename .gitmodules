@@ -12,4 +12,8 @@
 	url = https://github.com/BandarHL/OpenTwitterSafariExtension
 [submodule "CallessKit"]
 	path = deps/CallessKit
+<<<<<<< /tmp/tmp.Ij7mSaProP
 	url = https://github.com/NeoFreeBird/CallessKit.git
+=======
+	url = https://github.com/NeoFreeBird/CallessKit
+>>>>>>> /tmp/tmp.iLYfj2kYys
