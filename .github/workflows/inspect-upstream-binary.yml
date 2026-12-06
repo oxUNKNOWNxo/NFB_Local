@@ -10,53 +10,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Get official host binary (fixed X 12.46.1)
+      - name: Get official host binary
         run: |
           set -euo pipefail
-          curl -fL --retry 2 'https://github.com/NeoFreeBird/app/releases/download/v7.4.0/NeoFreeBird-trollstore-Twitter_7.4.0_12.46.1.tipa' -o upstream.tipa
+          curl -fsSL --retry 2 'https://github.com/NeoFreeBird/app/releases/download/v7.4.0/NeoFreeBird-trollstore-Twitter_7.4.0_12.46.1.tipa' -o upstream.tipa
           unzip -q upstream.tipa -d extracted
-      - name: Inspect mute and mention visibility metadata
+      - name: Locate mute list and mutation APIs
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import pathlib, plistlib, re, mmap, struct, subprocess, shutil
+          import pathlib,plistlib,re,subprocess,shutil,collections
           app=next(pathlib.Path('extracted/Payload').glob('*.app'))
           info=plistlib.loads((app/'Info.plist').read_bytes())
-          print('Host',info['CFBundleShortVersionString'])
+          print('Host',info['CFBundleShortVersionString'],flush=True)
           assert info['CFBundleShortVersionString']=='12.46.1'
-          paths=[app/info['CFBundleExecutable']]+[p/p.stem for p in (app/'Frameworks').glob('*.framework') if (p/p.stem).is_file()]
-          # Match account mute/visibility predicates rather than unrelated audio controls.
-          pat=re.compile(rb'(?:mutedByCurrentAccount|mutingCurrentAccount|isUserMuted|isMutedUser|isAuthorMuted|isFromUserMuted|shouldHideMuted|hideMuted|showMuted|includeMuted|excludeMuted|filterMuted|mutedAccount|mutedAuthor|mutedUser|userIsMuted|muteState|mutingState|muteRelationship|mutedStatus|mutedTweet|mutedReply|MutedUser|MutedAccount|MutedAuthor|MutedTweet|MutedStatus|MutedReply|VisibilityReason|TweetVisibility|visibilityReason|tweetVisibility|inReplyToUserID|representedFromUserID|mentionEntities|userMentionEntities|userMentions|NotificationsTimeline|MentionTimeline|SearchTimeline)',re.I)
+          paths=[app/info['CFBundleExecutable']]+[p/p.stem for p in (app/'Frameworks').glob('*.framework') if (p/p.stem).is_file() and re.search(r'XAppLibraries|XServiceLibraries|T1Twitter|TwitterNotifications',p.stem)]
+          pat=re.compile(r'muteActionForUser|(?:un)?mute(?:d|s|ing)?(?:User|Account|Relationship|Friendship|List|ByCurrentAccount|ByUser)|(?:User|Account|Relationship|Friendship)(?:Is)?(?:Un)?Mut(?:e|ed|ing)|mutes/(?:list|ids|create|destroy)|(?:get|fetch|load|update|remove|add|set|is|request|show)(?:\w{0,40})Muted(?:Users|Accounts)|(?:mute|unmute)(?:With|For|:)|hiddenMentionEntities|userMentions|mentionEntities|inReplyToUserID|representedFromUserID|profileMoreActionsBaseActionItems',re.I)
           for p in paths:
-              with p.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
-                  hits=set()
-                  for mt in pat.finditer(m):
-                      a=m.rfind(b'\0',max(0,mt.start()-700),mt.start())+1
-                      b=m.find(b'\0',mt.end(),min(len(m),mt.end()+700))
-                      if b<0: continue
-                      v=m[a:b]
-                      if len(v)<=500 and all(32<=x<127 for x in v):
-                          hits.add(v.decode('ascii'))
-                  if hits:
-                      print('\nBINARY',p.name,'candidate count',len(hits))
-                      for v in sorted(hits)[:160]: print(v)
-          tool=next((shutil.which(t) for t in ('llvm-objdump','llvm-objdump-20','llvm-objdump-19','llvm-objdump-18','llvm-objdump-17','llvm-objdump-16') if shutil.which(t)),None)
-          print('Metadata tool:',tool)
+              out=subprocess.check_output(['strings','-a','-n','5',str(p)],text=True,errors='replace')
+              hits=sorted(set(s for s in out.splitlines() if pat.search(s) and len(s)<600))
+              print('BINARY',p.name,'COUNT',len(hits),flush=True)
+              for s in hits[:300]: print(s)
+          tool=next((shutil.which(t) for t in ('llvm-objdump','llvm-objdump-20','llvm-objdump-19','llvm-objdump-18') if shutil.which(t)),None)
+          print('OBJC TOOL',tool,flush=True)
           if tool:
               for p in paths:
-                  if not re.search(r'Twitter|XService|Tweet|Timeline|Notification|TFN|TAE',p.name,re.I): continue
-                  print('OBJC METADATA',p.name,flush=True)
-                  proc=subprocess.Popen([tool,'--macho','--objc-meta-data',str(p)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace')
-                  lastclass=''; lastmethod=''; seen=set()
+                  proc=subprocess.Popen([tool,'--macho','--objc-meta-data',str(p)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace')
+                  cls=''; prev=''; seen=set(); count=0
                   for line in proc.stdout:
+                      count+=1
                       s=line.strip()
-                      if re.search(r'\bname\s+0x[0-9a-f]+\s+\S+',s,re.I):
-                          lastmethod=s
-                      if re.search(r'\bname\s+0x[0-9a-f]+\s+(?:_TtC|T1|TFN|TAE|TW|TTA)\w+',s,re.I) and ':' not in s:
-                          lastclass=s
-                      if pat.search(s.encode('utf8','replace')):
-                          item=(lastclass,s)
-                          if item not in seen and len(seen)<100:
-                              seen.add(item); print(lastclass,'|',s)
-                  proc.wait()
+                      if re.match(r'name\s+0x[0-9a-f]+\s+',s,re.I) and re.search(r'\s(?:_TtC|T1|TFN|TFS|TAE|TW|TTA|TUI)\w+$',s):
+                          cls=s
+                      if pat.search(s) and len(seen)<100:
+                          k=(cls,s)
+                          if k not in seen: seen.add(k); print('META',p.name,cls,prev,s)
+                      prev=s
+                  err=proc.stderr.read()
+                  print('METADATA STATUS',p.name,proc.wait(),'lines',count,'stderr',err[:500])
           PY
