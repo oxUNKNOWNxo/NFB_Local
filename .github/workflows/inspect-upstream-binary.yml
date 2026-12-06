@@ -10,42 +10,123 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Get official host binary
+      - name: Get fixed official host binary
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 'https://github.com/NeoFreeBird/app/releases/download/v7.4.0/NeoFreeBird-trollstore-Twitter_7.4.0_12.46.1.tipa' -o upstream.tipa
           unzip -q upstream.tipa -d extracted
-      - name: Locate mute list and mutation APIs
+      - name: Decode Objective-C method metadata and Swift field descriptors
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import pathlib,plistlib,re,subprocess,shutil,collections
+          import pathlib,plistlib,re,mmap,struct
           app=next(pathlib.Path('extracted/Payload').glob('*.app'))
           info=plistlib.loads((app/'Info.plist').read_bytes())
-          print('Host',info['CFBundleShortVersionString'],flush=True)
+          print('HOST',info['CFBundleShortVersionString'],flush=True)
           assert info['CFBundleShortVersionString']=='12.46.1'
+          classes=re.compile(r'MutesUsers|MuteList|BlockMuteActionPerformer|TabbedAppNavigation|TwitterAccount|TwitterRelationship|TwitterUser|TwitterStatus|MentionEntit|URTTimelineStatusItemViewModel|ProfileHeaderViewController|UserReference|UserViewModel|TwitterAPICommand|TwitterAPIRequest|Cursor|Notification.*Query',re.I)
+          methods=re.compile(r'mute|mention|representedFromUser|inReplyToUser|^userID$|^accountID$|^username$|^screenName$|^tweet$|^status$|^entities$|^relationship$|profileMoreActions|^currentAccount$|^sharedHostViewController$|^initWithContext|cursor|responseBlock|completionBlock|^execute|^enqueue|^start',re.I)
+          def inspect(p):
+              with p.open('rb') as file,mmap.mmap(file.fileno(),0,access=mmap.ACCESS_READ) as m:
+                  if len(m)<32:return
+                  base=0
+                  magic=struct.unpack_from('>I',m,0)[0]
+                  if magic in (0xcafebabe,0xcafebabf):
+                      fmt='>IIQQII' if magic==0xcafebabf else '>IIIII'
+                      for i in range(min(struct.unpack_from('>I',m,4)[0],32)):
+                          arch=struct.unpack_from(fmt,m,8+i*struct.calcsize(fmt))
+                          if arch[0]==0x100000c:base=arch[2];break
+                  if struct.unpack_from('<I',m,base)[0]!=0xfeedfacf:return
+                  segs=[];secs={}; pos=base+32
+                  for _ in range(struct.unpack_from('<I',m,base+16)[0]):
+                      cmd,size=struct.unpack_from('<II',m,pos)
+                      if size<8 or pos+size>len(m):return
+                      if cmd==0x19:
+                          vm,vs,fo,fs=struct.unpack_from('<QQQQ',m,pos+24)
+                          if fs:segs.append((vm,vm+fs,base+fo))
+                          for i in range(struct.unpack_from('<I',m,pos+64)[0]):
+                              sn,sg,addr,sz,off=struct.unpack_from('<16s16sQQI',m,pos+72+80*i)
+                              secs[sn.rstrip(b'\0')]=(addr,sz)
+                      pos+=size
+                  if not segs:return
+                  imagebase=min(x[0] for x in segs)
+                  def off(a,n=1):
+                      for lo,hi,o in segs:
+                          if lo<=a and a+n<=hi and o+a-lo+n<=len(m):return o+a-lo
+                      return None
+                  def read(a,fmt):
+                      o=off(a,struct.calcsize(fmt))
+                      return struct.unpack_from(fmt,m,o) if o is not None else None
+                  def u32(a):
+                      t=read(a,'<I');return t[0] if t else 0
+                  def rel(a):
+                      t=read(a,'<i');return a+t[0] if t and t[0] else 0
+                  def ptr(a,mask=0):
+                      t=read(a,'<Q')
+                      if not t or not t[0]:return 0
+                      x=t[0]&~mask
+                      # Resolve raw/rebased and common arm64 chained pointer encodings.
+                      for v in (x,x&((1<<36)-1),imagebase+(x&((1<<36)-1)),imagebase+(x&((1<<43)-1)),imagebase+(x&0xffffffff)):
+                          if off(v) is not None:return v
+                      return 0
+                  def cstr(a):
+                      o=off(a)
+                      if o is None:return ''
+                      end=m.find(b'\0',o,min(len(m),o+1000))
+                      if end<0:return ''
+                      s=m[o:end]
+                      if not s or not all(32<=c<127 for c in s):return ''
+                      return s.decode('ascii')
+                  def ro(cl):
+                      return ptr(cl+32,7) if cl else 0
+                  def name(cl):
+                      r=ro(cl)
+                      return cstr(ptr(r+24)) if r else ''
+                  def methodlist(r):
+                      ml=ptr(r+32) if r else 0
+                      if not ml:return
+                      flags,count= u32(ml),u32(ml+4)
+                      stride=flags&0xfffc
+                      if stride not in (12,24,16,32) or count>10000:return
+                      for i in range(count):
+                          e=ml+8+i*stride
+                          if flags&0x80000000:
+                              n=rel(e); s=cstr(n) if flags&0x40000000 else cstr(ptr(n))
+                              t=cstr(rel(e+4))
+                          else:
+                              s=cstr(ptr(e));t=cstr(ptr(e+8))
+                          if s and t:yield s,t
+                  found=0; total=0; shown=0
+                  for section in (b'__objc_classlist',b'__objc_nlclslist'):
+                      a,size=secs.get(section,(0,0))
+                      for slot in range(a,a+size-7,8):
+                          cl=ptr(slot); n=name(cl);total+=1
+                          if not n:continue
+                          found+=1
+                          if not classes.search(n):continue
+                          sup=name(ptr(cl+8))
+                          for sign,target in (('-',cl),('+',ptr(cl))):
+                              for sel,typ in methodlist(ro(target)):
+                                  if methods.search(sel) or 'MutesUsers' in n or 'MuteList' in n:
+                                      if shown<800:print('METHOD',p.name,n,'SUPER',sup,sign,sel,typ)
+                                      shown+=1
+                  print('OBJC SUMMARY',p.name,'resolved',found,'of',total,'matches',shown,flush=True)
+                  a,size=secs.get(b'__swift5_types',(0,0))
+                  for slot in range(a,a+size-3,4):
+                      d=rel(slot); n=cstr(rel(d+8))
+                      if not n or not classes.search(n):continue
+                      fields=rel(d+16);o=off(fields,16)
+                      if o is None:continue
+                      kind,stride,count=struct.unpack_from('<HHI',m,o+8)
+                      if not 12<=stride<=64 or count>500:continue
+                      fs=[]
+                      for i in range(count):
+                          row=fields+16+i*stride
+                          key=cstr(rel(row+8))
+                          if key:fs.append(key)
+                      if fs and ('Mute' in n or 'Mention' in n or 'Notification' in n or 'Relationship' in n):print('SWIFT',p.name,n,','.join(fs))
           paths=[app/info['CFBundleExecutable']]+[p/p.stem for p in (app/'Frameworks').glob('*.framework') if (p/p.stem).is_file() and re.search(r'XAppLibraries|XServiceLibraries|T1Twitter|TwitterNotifications',p.stem)]
-          pat=re.compile(r'muteActionForUser|(?:un)?mute(?:d|s|ing)?(?:User|Account|Relationship|Friendship|List|ByCurrentAccount|ByUser)|(?:User|Account|Relationship|Friendship)(?:Is)?(?:Un)?Mut(?:e|ed|ing)|mutes/(?:list|ids|create|destroy)|(?:get|fetch|load|update|remove|add|set|is|request|show)(?:\w{0,40})Muted(?:Users|Accounts)|(?:mute|unmute)(?:With|For|:)|hiddenMentionEntities|userMentions|mentionEntities|inReplyToUserID|representedFromUserID|profileMoreActionsBaseActionItems',re.I)
           for p in paths:
-              out=subprocess.check_output(['strings','-a','-n','5',str(p)],text=True,errors='replace')
-              hits=sorted(set(s for s in out.splitlines() if pat.search(s) and len(s)<600))
-              print('BINARY',p.name,'COUNT',len(hits),flush=True)
-              for s in hits[:300]: print(s)
-          tool=next((shutil.which(t) for t in ('llvm-objdump','llvm-objdump-20','llvm-objdump-19','llvm-objdump-18') if shutil.which(t)),None)
-          print('OBJC TOOL',tool,flush=True)
-          if tool:
-              for p in paths:
-                  proc=subprocess.Popen([tool,'--macho','--objc-meta-data',str(p)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace')
-                  cls=''; prev=''; seen=set(); count=0
-                  for line in proc.stdout:
-                      count+=1
-                      s=line.strip()
-                      if re.match(r'name\s+0x[0-9a-f]+\s+',s,re.I) and re.search(r'\s(?:_TtC|T1|TFN|TFS|TAE|TW|TTA|TUI)\w+$',s):
-                          cls=s
-                      if pat.search(s) and len(seen)<100:
-                          k=(cls,s)
-                          if k not in seen: seen.add(k); print('META',p.name,cls,prev,s)
-                      prev=s
-                  err=proc.stderr.read()
-                  print('METADATA STATUS',p.name,proc.wait(),'lines',count,'stderr',err[:500])
+              try:inspect(p)
+              except (ValueError,struct.error,OverflowError) as e:print('ERROR',p.name,type(e).__name__,str(e))
           PY
