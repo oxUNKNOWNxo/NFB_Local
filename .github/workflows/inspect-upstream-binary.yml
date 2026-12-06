@@ -103,12 +103,11 @@ jobs:
                           cl=ptr(slot); n=name(cl);total+=1
                           if not n:continue
                           found+=1
-                          if not classes.search(n):continue
                           sup=name(ptr(cl+8))
                           for sign,target in (('-',cl),('+',ptr(cl))):
                               for sel,typ in methodlist(ro(target)):
-                                  if methods.search(sel) or 'MutesUsers' in n or 'MuteList' in n:
-                                      if shown<800:print('METHOD',p.name,n,'SUPER',sup,sign,sel,typ)
+                                  if (re.search(r'mute(?:d|s|ing)?(?:user|account)|(?:user|account)(?:is)?(?:un)?mut(?:e|ed)|muteActionForUser|mutedByCurrentAccountState|^isUserMutedWithUserID:|^toggleMuteForUser:',sel,re.I) or (re.search(r'MutesUsers|MuteList|UserMute|MutedUser|UserReference|TwitterAPICommand|TwitterAPIContext|TwitterAPIClient|TwitterAPIService|TwitterAPIPaginated|TwitterAPIResponse|TwitterAPIExecutor|TwitterAPICursor',n,re.I) and re.search(r'^init|command|request|response|context|cursor|userID|^ids$|^users$|^execute|^enqueue|^perform|^start|mute',sel,re.I))):
+                                      if shown<1500:print('METHOD',p.name,n,'SUPER',sup,sign,sel,typ)
                                       shown+=1
                   print('OBJC SUMMARY',p.name,'resolved',found,'of',total,'matches',shown,flush=True)
                   a,size=secs.get(b'__swift5_types',(0,0))
