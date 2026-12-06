@@ -1,3 +1,0 @@
-.gitmodules
-layout/Library/Application Support/BHT/BHTwitter.bundle/en.lproj/Localizable.strings
-layout/Library/Application Support/BHT/BHTwitter.bundle/ja.lproj/Localizable.strings
