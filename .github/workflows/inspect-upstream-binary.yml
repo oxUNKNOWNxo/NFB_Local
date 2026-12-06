@@ -1,161 +1,62 @@
 name: Inspect upstream Twitter binary
-
 on:
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "NeoFreeBird release tag (blank = latest)"
-        default: ""
-        required: false
-        type: string
   push:
     branches:
-      - 'automation/inspect-upstream-*'
-
+      - 'automation/inspect-upstream-20261206-mute-12461'
 permissions:
   contents: read
-
 jobs:
   inspect:
-    name: Inspect Twitter selectors
-    runs-on: macos-latest
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - name: Resolve official Twitter TrollStore asset
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REQUESTED_TAG: ${{ inputs.release_tag }}
+      - name: Get official host binary (fixed X 12.46.1)
         run: |
           set -euo pipefail
-          if [ -n "${REQUESTED_TAG:-}" ]; then
-            API_URL="https://api.github.com/repos/NeoFreeBird/app/releases/tags/${REQUESTED_TAG}"
-          else
-            API_URL="https://api.github.com/repos/NeoFreeBird/app/releases/latest"
-          fi
-
-          RELEASE_JSON=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "$API_URL")
-
-          TAG=$(printf '%s' "$RELEASE_JSON" | jq -r '.tag_name')
-          ASSET_URL=$(printf '%s' "$RELEASE_JSON" | jq -r \
-            '.assets[] | select(.name | test("^NeoFreeBird-trollstore-Twitter_.*\\.tipa$")) | .browser_download_url' | head -n1)
-          ASSET_NAME=$(printf '%s' "$RELEASE_JSON" | jq -r \
-            '.assets[] | select(.name | test("^NeoFreeBird-trollstore-Twitter_.*\\.tipa$")) | .name' | head -n1)
-
-          test -n "$TAG"
-          test -n "$ASSET_URL"
-          test "$ASSET_URL" != "null"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "url=$ASSET_URL" >> "$GITHUB_OUTPUT"
-          echo "asset=$ASSET_NAME" >> "$GITHUB_OUTPUT"
-
-      - name: Download and extract
-        env:
-          ASSET_URL: ${{ steps.release.outputs.url }}
-        run: |
-          set -euo pipefail
-          curl -fL --retry 4 --retry-delay 2 "$ASSET_URL" -o upstream.tipa
-          mkdir extracted
+          curl -fL --retry 2 'https://github.com/NeoFreeBird/app/releases/download/v7.4.0/NeoFreeBird-trollstore-Twitter_7.4.0_12.46.1.tipa' -o upstream.tipa
           unzip -q upstream.tipa -d extracted
-          APP=$(find extracted/Payload -maxdepth 2 -type d -name '*.app' | head -n1)
-          test -n "$APP"
-          echo "APP=$APP" >> "$GITHUB_ENV"
-
-      - name: Inspect Home timeline compatibility
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          ASSET_NAME: ${{ steps.release.outputs.asset }}
+      - name: Inspect mute and mention visibility metadata
         run: |
           set -euo pipefail
-
-          EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
-          MAIN="$APP/$EXECUTABLE"
-          test -f "$MAIN"
-
-          cat > required-selectors.txt <<'EOF'
-          TwitterHomeFeatureImplementation35HomeTimelineContainerViewController
-          numberOfTabsIn:
-          segmentedViewController:descriptorAtIndex:
-          segmentedViewController:pageViewControllerAtIndex:
-          segmentedViewController:shouldSelectViewControllerAtIndex:
-          segmentedViewController:isPrewarmableTabAtIndex:
-          segmentedViewController:isUnreadIndicatorTabAtIndex:
-          segmentedViewController:menuForTabAtIndex:
-          segmentedViewController:tabGroupAtIndex:
-          segmentedViewController:didTapTabAtIndex:
-          segmentedViewController:didLongPressAtIndex:
-          selectTimelineVariant:shouldRefresh:
-          selectFilteredTimelineVariant:shouldRefresh:
-          clearLastSelectedTabIdentifier
-          segmentedViewController
-          currentIndex
-          reloadDataWithSelectingIndex:
-          pinnedTimelinesRepository:didChangeWithPinnedTimelineModels:
-          tfn_navigationBarAccessoryView
-          updatePinnedTimelines:
-          fetchPinnedTimelinesWithThrottleEnabled:
-          EOF
-          sed -i '' 's/^          //' required-selectors.txt
-
-          : > selector-matches.txt
-          while IFS= read -r -d '' file; do
-            if file "$file" | grep -q 'Mach-O'; then
-              rel="${file#$APP/}"
-              strings -a "$file" 2>/dev/null | grep -Ff required-selectors.txt | \
-                sed "s#^#${rel}: #" >> selector-matches.txt || true
-            fi
-          done < <(find "$APP" -type f -print0)
-
-          {
-            echo "NeoFreeBird release: $RELEASE_TAG"
-            echo "Official asset: $ASSET_NAME"
-            echo "Twitter app version: $APP_VERSION"
-            echo "Executable: $EXECUTABLE"
-            echo
-            echo "Required selector/token results:"
-          } > selector-report.txt
-
-          missing=0
-          while IFS= read -r token; do
-            if grep -Fq "$token" selector-matches.txt; then
-              echo "PASS  $token" | tee -a selector-report.txt
-            else
-              echo "FAIL  $token" | tee -a selector-report.txt
-              missing=$((missing + 1))
-            fi
-          done < required-selectors.txt
-
-          {
-            echo
-            echo "Matched locations:"
-            sort -u selector-matches.txt
-          } >> selector-report.txt
-
-          # Objective-C metadata is useful for confirming that the Swift Home
-          # container still exposes the data-source methods, not merely that an
-          # unrelated binary contains the same selector text.
-          otool -ov "$MAIN" > objc-metadata.txt 2>/dev/null || true
-          grep -n -E -B 8 -A 120 \
-            'HomeTimelineContainerViewController|numberOfTabsIn:|descriptorAtIndex:|pageViewControllerAtIndex:|reloadDataWithSelectingIndex:' \
-            objc-metadata.txt > home-objc-metadata.txt || true
-
-          cat selector-report.txt
-          if [ "$missing" -ne 0 ]; then
-            echo "Missing $missing required Home selector/token(s)." >&2
-            exit 1
-          fi
-
-      - name: Upload inspection report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: upstream-binary-inspection
-          path: |
-            selector-report.txt
-            selector-matches.txt
-            home-objc-metadata.txt
-          if-no-files-found: warn
+          python3 - <<'PY'
+          import pathlib, plistlib, re, mmap, struct, subprocess, shutil
+          app=next(pathlib.Path('extracted/Payload').glob('*.app'))
+          info=plistlib.loads((app/'Info.plist').read_bytes())
+          print('Host',info['CFBundleShortVersionString'])
+          assert info['CFBundleShortVersionString']=='12.46.1'
+          paths=[app/info['CFBundleExecutable']]+[p/p.stem for p in (app/'Frameworks').glob('*.framework') if (p/p.stem).is_file()]
+          # Match account mute/visibility predicates rather than unrelated audio controls.
+          pat=re.compile(rb'(?:mutedByCurrentAccount|mutingCurrentAccount|isUserMuted|isMutedUser|isAuthorMuted|isFromUserMuted|shouldHideMuted|hideMuted|showMuted|includeMuted|excludeMuted|filterMuted|mutedAccount|mutedAuthor|mutedUser|userIsMuted|muteState|mutingState|muteRelationship|mutedStatus|mutedTweet|mutedReply|MutedUser|MutedAccount|MutedAuthor|MutedTweet|MutedStatus|MutedReply|VisibilityReason|TweetVisibility|visibilityReason|tweetVisibility|inReplyToUserID|representedFromUserID|mentionEntities|userMentionEntities|userMentions|NotificationsTimeline|MentionTimeline|SearchTimeline)',re.I)
+          for p in paths:
+              with p.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                  hits=set()
+                  for mt in pat.finditer(m):
+                      a=m.rfind(b'\0',max(0,mt.start()-700),mt.start())+1
+                      b=m.find(b'\0',mt.end(),min(len(m),mt.end()+700))
+                      if b<0: continue
+                      v=m[a:b]
+                      if len(v)<=500 and all(32<=x<127 for x in v):
+                          hits.add(v.decode('ascii'))
+                  if hits:
+                      print('\nBINARY',p.name,'candidate count',len(hits))
+                      for v in sorted(hits)[:160]: print(v)
+          tool=next((shutil.which(t) for t in ('llvm-objdump','llvm-objdump-20','llvm-objdump-19','llvm-objdump-18','llvm-objdump-17','llvm-objdump-16') if shutil.which(t)),None)
+          print('Metadata tool:',tool)
+          if tool:
+              for p in paths:
+                  if not re.search(r'Twitter|XService|Tweet|Timeline|Notification|TFN|TAE',p.name,re.I): continue
+                  print('OBJC METADATA',p.name,flush=True)
+                  proc=subprocess.Popen([tool,'--macho','--objc-meta-data',str(p)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace')
+                  lastclass=''; lastmethod=''; seen=set()
+                  for line in proc.stdout:
+                      s=line.strip()
+                      if re.search(r'\bname\s+0x[0-9a-f]+\s+\S+',s,re.I):
+                          lastmethod=s
+                      if re.search(r'\bname\s+0x[0-9a-f]+\s+(?:_TtC|T1|TFN|TAE|TW|TTA)\w+',s,re.I) and ':' not in s:
+                          lastclass=s
+                      if pat.search(s.encode('utf8','replace')):
+                          item=(lastclass,s)
+                          if item not in seen and len(seen)<100:
+                              seen.add(item); print(lastclass,'|',s)
+                  proc.wait()
+          PY
