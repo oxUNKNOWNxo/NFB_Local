@@ -1,12 +1,22 @@
 # NFB_Local — PROJECT_STATE
 
-最終更新: 2026-12-06 (JST)
+最終更新: 2026-12-07 (JST)
 
 このファイルは、ChatGPTの別チャットや将来の自動更新作業へ `NFB_Local` の状態・設計判断・既知問題を引き継ぐための基準資料。
 作業開始時は、まずこのファイルと現在の `main` を確認すること。
 
 ---
 
+
+## 0. 2026-12-07 7.4.7 上流更新候補
+
+- 基準 main `ab83947074b1fb7c57e217da1535480b1592056d` / ローカル7.4.6 / 公式v7.4.0 / X 12.46.1。前回取り込み済み上流 `cfb934b98cf22cc8963bc16bc97f76b394622944` から `605911394f678bc40bb112264e308002286bc67f` まで1コミットを同期。**本候補がPackage/Promote成功後にmainに昇格した場合にのみ後者を取り込み済みSHAとする。**
+- Sync upstream source run 47812508244 成功、競合なし。上流変更は ReplySorting.h/.m/.x の3ファイルのみ。デフォルト返信並び替えを会話の timelineTransformer.rankingMode へ viewDidLoad 後に適用する修正。3ファイルのblob SHAが公式と一致。公式本体バージョン変更なし。
+- ExploreTrending.x、HomeBars.x、AppLifecycle.x、WebReply.x、Makefile、日英Localizable.stringsのblob SHAは7.4.6 mainと一致。翻訳追加不要。ユーザー実機では7.4.6の初期起動時の一瞬のタブ表示以外は概ね問題なしと確認済み。軽微な初期表示は現状維持。独自ミュート・一括移行は2026-12-07ユーザー指示で保留し、解析ブランチを取り込まない。実際のアカウント状態も変更しない。
+- 自動更新タスクの固定の旧作業ブランチ参照を整理し、main/PROJECT_STATE.mdとPackage/Promote/Releaseの実在を優先。API引数エラー時の再試行、Explore維持、ミュート保留を明文化。既存の信頼済みCI、公開状態、紹介情報の除外ルールは変更なし。
+- work: `automation/upstream-v7-work-20261207-reply-sorting`。Validate work source、Package、PromoteおよびReleaseで候補の完成を確認する。返信並び替えの実機確認は未実施。
+
+---
 
 ## 0. 2026-12-06 7.4.6 上流更新候補
 
