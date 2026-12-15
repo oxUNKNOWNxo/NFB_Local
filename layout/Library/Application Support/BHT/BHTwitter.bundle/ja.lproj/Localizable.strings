@@ -411,3 +411,4 @@
 
 "CONFIRM_TIMELINE_REFRESH_TITLE" = "タイムライン更新の確認";
 "CONFIRM_TIMELINE_REFRESH_DETAIL" = "タイムラインを更新する前に確認します。";
+"WEB_LOGIN_RETRY" = "アカウントを追加できませんでした。再試行しています…";
