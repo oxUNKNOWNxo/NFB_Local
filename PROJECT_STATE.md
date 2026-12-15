@@ -1,12 +1,22 @@
 # NFB_Local — PROJECT_STATE
 
-最終更新: 2026-12-07 (JST)
+最終更新: 2026-12-15 (JST)
 
 このファイルは、ChatGPTの別チャットや将来の自動更新作業へ `NFB_Local` の状態・設計判断・既知問題を引き継ぐための基準資料。
 作業開始時は、まずこのファイルと現在の `main` を確認すること。
 
 ---
 
+
+## 0. 2026-12-15 7.4.8 上流更新候補
+
+- 基準 main `d5cbec35aff2e0b7bc5ea73a804e81279496adc9` / 7.4.7 / X 12.46.1、取り込み済み上流 `605911394f678bc40bb112264e308002286bc67f` から `f4ac07dcc2dff728db34ff13073ac0a4389581c9` まで34コミット。公式v7.4.2 / X 12.51。Package/Promote成功後のみ後者を取り込み済みとする。
+- Sync 49432776615 はソースの保存・push成功、controlのVersionのみ競合。レビュー済み競合解決49432881909成功、ローカル7.4.8に更新。README/AltSource/Workflow除外維持。
+- 上流の更新音カスタマイズ、更新取り消し/やり直し、返信順、メディアDL、タブバー、確認操作、ログイン・投稿処理等を統合。日英キー比較で不足のWEB_LOGIN_RETRYを補完、英語360/日本語362、英語不足0。HomeBars、AppLifecycle、Settings.m、ExploreTrending、WebReply、Makefile、Package/Promoteのblobは7.4.7と同一。Web返信フォールバック無効化を維持。独自ミュート保留。
+- X12.51のExplore静的解析49432801507でGuideContainer、LegacySegmentedViewController、LegacyPagingViewController、LegacySegmentedTabBarView/Cell、currentIndex、reloadDataWithSelectingIndex:、pagingVCを確認。horizontalPagingEnabled系の文字列は見つからず、現行の実行時検査とUICollectionView操作抑止を保持。旧12.46.1限定のindex fallbackを根拠なく拡張しない。実機動作は別途確認。Home selector静的検査は49432965281。検査成功と実機互換性は区別。
+- work: `automation/upstream-v7-work-20261215-v742`。Validate work source後、ready/Package/Promoteの結果とRelease実在を確認。定期タスクは有効だが12月7日以降の実行は検出のみで書込未実施だったため、今回手動で再開。既存Public状態・監視タスクは維持。
+
+---
 
 ## 0. 2026-12-07 7.4.7 上流更新候補
 
