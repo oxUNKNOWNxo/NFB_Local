@@ -270,3 +270,41 @@ jobs:
               for t in (b'isHorizontalPagingEnabled',b'setHorizontalPagingEnabled:',b'setIsHorizontalPagingEnabled:',b'horizontalPagingEnabled',b'currentIndex',b'reloadDataWithSelectingIndex:',b'pagingVC',b'pagingScrollView',b'collectionView:didSelectItemAtIndexPath:',b'collectionView:shouldSelectItemAtIndexPath:'):
                   print(('PRESENT ' if m.find(b'\x00'+t+b'\x00')>=0 else 'ABSENT ')+t.decode())
           PY
+
+      - name: Verify Home and settings hook selector tokens on Linux
+        run: |
+          python3 - <<'PY'
+          import os,mmap,plistlib
+          from pathlib import Path
+          app=Path(os.environ['APP'])
+          info=plistlib.loads((app/'Info.plist').read_bytes())
+          assert info['CFBundleShortVersionString']=='12.51',info['CFBundleShortVersionString']
+          paths=[app/info['CFBundleExecutable']]+[p/p.stem for p in (app/'Frameworks').glob('*.framework') if (p/p.stem).is_file()]
+          tokens=[
+            'TwitterHomeFeatureImplementation35HomeTimelineContainerViewController',
+            'numberOfTabsIn:',
+            'segmentedViewController:descriptorAtIndex:',
+            'segmentedViewController:pageViewControllerAtIndex:',
+            'segmentedViewController:shouldSelectViewControllerAtIndex:',
+            'segmentedViewController:isPrewarmableTabAtIndex:',
+            'segmentedViewController:isUnreadIndicatorTabAtIndex:',
+            'segmentedViewController:menuForTabAtIndex:',
+            'segmentedViewController:tabGroupAtIndex:',
+            'segmentedViewController:didTapTabAtIndex:',
+            'segmentedViewController:didLongPressAtIndex:',
+            'selectTimelineVariant:shouldRefresh:',
+            'selectFilteredTimelineVariant:shouldRefresh:',
+            'clearLastSelectedTabIdentifier',
+            'segmentedViewController','currentIndex','reloadDataWithSelectingIndex:',
+            'pinnedTimelinesRepository:didChangeWithPinnedTimelineModels:',
+            'tfn_navigationBarAccessoryView','updatePinnedTimelines:',
+            'fetchPinnedTimelinesWithThrottleEnabled:']
+          found={t:[] for t in tokens}
+          for p in paths:
+              if not p.stat().st_size:continue
+              with p.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                  for t in tokens:
+                      if m.find(t.encode())>=0:found[t].append(p.name)
+          for t,v in found.items():print(('PASS ' if v else 'MISSING ')+t+' '+','.join(v))
+          assert all(found.values()),'Some Home tokens missing; inspect before promotion'
+          PY
