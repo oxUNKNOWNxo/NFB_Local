@@ -4,6 +4,39 @@
 //
 
 #import "HomeBars.h"
+#import <stdatomic.h>
+
+static NSString* const kLastSelectedHomeTabKey =
+    @"THFHomeTimelineContainerViewController.lastSelectedTimelineTabIdentifier";
+static atomic_bool homeHasAppeared = false;
+static __thread BOOL restoringHomeAtLaunch;
+
+%hook _TtC10TFNUISwift29LegacySegmentedViewController
+
+- (void)loadView {
+    if (!atomic_load_explicit(&homeHasAppeared, memory_order_relaxed) &&
+        [self.dataSource isKindOfClass:%c(_TtC32TwitterHomeFeatureImplementation35HomeTimelineContainerViewController)] &&
+        [BHTSettings boolForKey:@"default_following"] &&
+        [self respondsToSelector:@selector(setSelectedIndex:animated:)]) {
+        [self setSelectedIndex:1 animated:NO];
+    }
+    %orig;
+}
+
+%end
+
+%hook TFSAccountUserDefaults
+
+- (id)objectForKey:(id)key {
+    if ([kLastSelectedHomeTabKey isEqual:key] &&
+        (restoringHomeAtLaunch || !atomic_load_explicit(&homeHasAppeared, memory_order_relaxed)) &&
+        [BHTSettings boolForKey:@"default_following"]) {
+        return @"latest";
+    }
+    return %orig;
+}
+
+%end
 
 
 // MARK: - Home timeline tabs
@@ -189,6 +222,7 @@ void SyncHomeAddTabButton(id container, BOOL hidden) {
 // handing it an empty array hides the tabs without touching persisted state.
 %hook _TtC32TwitterHomeFeatureImplementation35HomeTimelineContainerViewController
 
+<<<<<<< /tmp/tmp.Vjsz59BCsv
 - (void)viewDidLoad {
     if (HideForYouEnabled()) {
         ClearHiddenHomeSelection();
@@ -313,6 +347,14 @@ void SyncHomeAddTabButton(id container, BOOL hidden) {
     %orig;
     if (HideForYouEnabled()) {
         ClearHiddenHomeSelection();
+=======
+- (void)twitterDidFinishStarting:(id)notification {
+    restoringHomeAtLaunch = YES;
+    @try {
+        %orig;
+    } @finally {
+        restoringHomeAtLaunch = NO;
+>>>>>>> /tmp/tmp.bI12ntTEPY
     }
 }
 
@@ -358,6 +400,7 @@ void SyncHomeAddTabButton(id container, BOOL hidden) {
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+<<<<<<< /tmp/tmp.Vjsz59BCsv
     ActiveHomeTimelineContainer = self;
 
     if (HomeColdLaunchFollowingPending &&
@@ -379,6 +422,9 @@ void SyncHomeAddTabButton(id container, BOOL hidden) {
         });
     }
 
+=======
+    atomic_store_explicit(&homeHasAppeared, true, memory_order_relaxed);
+>>>>>>> /tmp/tmp.bI12ntTEPY
     SyncHomeAddTabButton(self, [BHTSettings boolForKey:@"hide_custom_timelines"]);
     attachNeoFreeBirdSettingsGesture((UIViewController*)self);
 }
