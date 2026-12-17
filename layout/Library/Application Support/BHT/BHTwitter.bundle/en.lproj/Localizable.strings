@@ -50,6 +50,8 @@
 "HIDE_WHO_TO_FOLLOW_DETAIL" = "Remove follow suggestions.";
 "HIDE_TIMELINE_PROMPTS_TITLE" = "No timeline prompts";
 "HIDE_TIMELINE_PROMPTS_DETAIL" = "Remove banners like 'Add contacts'.";
+"DEFAULT_FOLLOWING_TITLE" = "Default to 'Following'";
+"DEFAULT_FOLLOWING_DETAIL" = "Always open the app to 'Following' instead of 'For you'.";
 "HIDE_VIDEOS_FOR_YOU_TITLE" = "Hide 'Videos for you'";
 "HIDE_VIDEOS_FOR_YOU_DETAIL" = "Hides the 'Videos for you' module in your timeline.";
 "HIDE_SPACES_TITLE" = "Hide the Spaces bar";
@@ -97,7 +99,7 @@
 "DOWNLOAD_VIDEOS_TITLE" = "Download media";
 "DOWNLOAD_VIDEOS_DETAIL" = "Save videos or GIFs right from the Tweet overflow menu.";
 "DOWNLOAD_HIGHEST_QUALITY_TITLE" = "Always download highest quality";
-"DOWNLOAD_HIGHEST_QUALITY_DETAIL" = "Skip the quality picker and save the best MP4 straight away.";
+"DOWNLOAD_HIGHEST_QUALITY_DETAIL" = "Skip the quality picker and choose to download the best MP4 or just its audio.";
 "DOWNLOAD_ALL_VIDEOS_TITLE" = "Download all videos";
 "DOWNLOAD_ALL_VIDEOS_DETAIL" = "Add an option to download every video in a Tweet.";
 "DIRECT_SAVE_TITLE" = "Save to Photos";
@@ -299,6 +301,8 @@
 "FETCHING_PROGRESS_TITLE" = "Just a second...";
 "DOWNLOAD_AS_GIF_OPTION_TITLE" = "Download as GIF";
 "DOWNLOAD_AS_MP4_OPTION_TITLE" = "Download as MP4";
+"DOWNLOAD_VIDEO_OPTION_TITLE" = "Download video";
+"DOWNLOAD_AUDIO_OPTION_TITLE" = "Download audio";
 "DOWNLOAD_ALL_VIDEOS_OPTION_TITLE" = "Download all videos";
 "APP_ICON_SETTINGS_MAC_ALERT_TITLE" = "Icon change failed";
 "APP_ICON_SETTINGS_MAC_ALERT_MESSAGE" = "Icons can't be changed on macOS, this is an Apple limitation.";
@@ -404,8 +408,23 @@
 "DM_MESSAGE_ACTION_OPEN_GENERIC_TITLE" = "Open Tweet";
 "DISMISS_LABEL" = "Dismiss";
 
+<<<<<<< /tmp/tmp.D4dWw8LSFa
 /* NFB_Local settings and existing translations retained from 7.3.11 */
 "HIDE_FOR_YOU_TAB_TITLE" = "Hide the For You tab";
 "HIDE_FOR_YOU_TAB_DETAIL" = "Remove only the For You tab from Home while keeping Following and pinned timelines. Restart X after changing this setting.";
 "EXPLORE_TRENDING_ONLY_TITLE" = "Show only Trending";
 "EXPLORE_TRENDING_ONLY_DETAIL" = "Keep the search bar and Trending page, hiding the entire Explore category tab bar. Takes precedence over Hide trending content. Restart X to apply.";
+=======
+// Account creation date
+"PROFILE_DATE_STYLE_TITLE" = "Show account creation date";
+"PROFILE_DATE_STYLE_DETAIL" = "Shows the exact date and time the owner of the profile you’re viewing created their account.";
+"ACCOUNT_CREATION_DATE_FORMAT_TITLE" = "Date format";
+"ACCOUNT_CREATION_DATE_TIME_FORMAT_TITLE" = "Time format";
+"ACCOUNT_CREATION_DATE_DMY" = "DD/MM/YYYY";
+"ACCOUNT_CREATION_DATE_MDY" = "MM/DD/YYYY";
+"ACCOUNT_CREATION_DATE_YMD" = "YYYY-MM-DD";
+"ACCOUNT_CREATION_DATE_LONG" = "Long date";
+"ACCOUNT_CREATION_DATE_NO_TIME" = "Don't show time";
+"ACCOUNT_CREATION_DATE_24H" = "24-hour";
+"ACCOUNT_CREATION_DATE_12H" = "12-hour";
+>>>>>>> /tmp/tmp.CVBO0k4z6m
