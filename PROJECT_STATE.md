@@ -1,12 +1,22 @@
 # NFB_Local — PROJECT_STATE
 
-最終更新: 2026-12-15 (JST)
+最終更新: 2026-12-20 (JST)
 
 このファイルは、ChatGPTの別チャットや将来の自動更新作業へ `NFB_Local` の状態・設計判断・既知問題を引き継ぐための基準資料。
 作業開始時は、まずこのファイルと現在の `main` を確認すること。
 
 ---
 
+
+## 0. 2026-12-20 7.5.0 上流更新候補
+
+- 基準 main `d8b6de655a449c07a25a51fa4cb3e4b7c59aba92` / 7.4.8 / X 12.51（Package 49433125645、Promote 49434537036、Release確認済み）。上流 `f4ac07dcc2dff728db34ff13073ac0a4389581c9` から `af8776e07f101bf782a1f4974cbb0889ce4610bb` まで30コミット。公式 v7.5.0 / X 12.53 とタグ以降の修正を含む。Package・Promote成功とRelease実在の確認後に限り後者を取り込み済みとする。
+- Sync 50541228087 は3件の競合を保存。controlは7.5.0、英語はローカル項目と作成日時設定を統合。日本語の作成日時10件を追加、WEB_LOGIN_RETRYの重複解消。英語374、日本語376、不足・重複0。既存の日本語のみの更新確認2件は保持。
+- HomeBarsは7.4.8の実装を維持。上流の固定index 1とdefault_followingの二重制御は除外。「おすすめ」非表示時0・表示時1で起動し、固定リスト遅延取得と手動選択を区別。ロゴ長押し、起動時処理、検索トレンドのみ、ネイティブ返信を維持。独自ミュートは保留。音声のみの保存、プロフィール日時書式、Chirp、動画画質・分割表示等の修正を反映。MakefileにCoreText追加、個人用ビルド定義を維持。
+- X 12.53 静的確認でHome 21項目（50187381165）、Explore（50541329152）でGuideContainer、LegacySegmented/TabBar/Cell、LegacyPaging、PagingCollectionView、currentIndex、reloadDataWithSelectingIndex:、pagingVC、pagingViewControllerを確認。horizontalPagingEnabled系は未検出。既存の実行時判定とページ操作制御を維持し、12.46.1限定の代替処理は拡張しない。実機動作は未確認。
+- work `automation/upstream-v7-work-20261220-v750` / ready `automation/upstream-v7-ready-20261220-v750`。Public維持。Workflow・README・配布資料の同期除外を維持。検査用ブランチは取り込まない。
+
+---
 
 ## 0. 2026-12-15 7.4.8 上流更新候補
 

@@ -408,13 +408,6 @@
 "DM_MESSAGE_ACTION_OPEN_GENERIC_TITLE" = "Open Tweet";
 "DISMISS_LABEL" = "Dismiss";
 
-<<<<<<< /tmp/tmp.IHXTcC2Kiy
-/* NFB_Local settings and existing translations retained from 7.3.11 */
-"HIDE_FOR_YOU_TAB_TITLE" = "Hide the For You tab";
-"HIDE_FOR_YOU_TAB_DETAIL" = "Remove only the For You tab from Home while keeping Following and pinned timelines. Restart X after changing this setting.";
-"EXPLORE_TRENDING_ONLY_TITLE" = "Show only Trending";
-"EXPLORE_TRENDING_ONLY_DETAIL" = "Keep the search bar and Trending page, hiding the entire Explore category tab bar. Takes precedence over Hide trending content. Restart X to apply.";
-=======
 // Account creation date
 "ACCOUNT_CREATION_DATE_FORMAT_TITLE" = "Date format";
 "ACCOUNT_CREATION_DATE_TIME_FORMAT_TITLE" = "Time format";
@@ -426,4 +419,9 @@
 "ACCOUNT_CREATION_DATE_NO_TIME" = "Don't show time";
 "ACCOUNT_CREATION_DATE_24H" = "24-hour";
 "ACCOUNT_CREATION_DATE_12H" = "12-hour";
->>>>>>> /tmp/tmp.bEwd1RKktp
+
+/* NFB_Local settings and existing translations retained from 7.3.11 */
+"HIDE_FOR_YOU_TAB_TITLE" = "Hide the For You tab";
+"HIDE_FOR_YOU_TAB_DETAIL" = "Remove only the For You tab from Home while keeping Following and pinned timelines. Restart X after changing this setting.";
+"EXPLORE_TRENDING_ONLY_TITLE" = "Show only Trending";
+"EXPLORE_TRENDING_ONLY_DETAIL" = "Keep the search bar and Trending page, hiding the entire Explore category tab bar. Takes precedence over Hide trending content. Restart X to apply.";

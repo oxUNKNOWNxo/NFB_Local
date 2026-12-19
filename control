@@ -1,10 +1,6 @@
 Package: com.nfb.tweak
 Name: NeoFreeBird
-<<<<<<< /tmp/tmp.YmIyoRc8fM
-Version: 7.4.8
-=======
 Version: 7.5.0
->>>>>>> /tmp/tmp.i73kPKGsyA
 Architecture: iphoneos-arm
 Description: A tweak which brings back the old Twitter experience, with the features of X.
 Maintainer: NeoFreeBird
