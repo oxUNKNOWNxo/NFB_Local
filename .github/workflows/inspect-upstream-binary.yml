@@ -10,7 +10,7 @@ on:
         type: string
   push:
     branches:
-      - 'automation/inspect-upstream-*'
+      - 'automation/inspect-upstream-20261220-explore-1253'
 
 permissions:
   contents: read
@@ -18,14 +18,14 @@ permissions:
 jobs:
   inspect:
     name: Inspect Twitter selectors
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Resolve official Twitter TrollStore asset
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_TAG: ${{ inputs.release_tag }}
+          REQUESTED_TAG: v7.5.0
         run: |
           set -euo pipefail
           if [ -n "${REQUESTED_TAG:-}" ]; then
@@ -64,98 +64,209 @@ jobs:
           test -n "$APP"
           echo "APP=$APP" >> "$GITHUB_ENV"
 
-      - name: Inspect Home timeline compatibility
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          ASSET_NAME: ${{ steps.release.outputs.asset }}
+      - name: Read targeted Mach-O symbols without full disassembly
+        timeout-minutes: 3
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          import mmap, os, plistlib, re, struct
+          from pathlib import Path
 
-          EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
-          MAIN="$APP/$EXECUTABLE"
-          test -f "$MAIN"
+          app = Path(os.environ['APP'])
+          with (app/'Info.plist').open('rb') as f:
+              print('HOST VERSION:', plistlib.load(f)['CFBundleShortVersionString'])
+          target = app/'Frameworks/T1Twitter.framework/T1Twitter'
+          classes = [
+              b'GuideContainerViewController', b'URTChromeViewController',
+              b'URTGenericViewControllerCollection', b'LegacySegmentedViewController',
+              b'LegacySegmentedTabBarView', b'LegacySegmentedTabCell', b'T1GuideNavigationController',
+              b'E88B6FFE6B7C074B9',
+          ]
+          fields = [
+              b'currentIndex', b'selectedTabID', b'contentTabs', b'dataSource',
+              b'delegate', b'collectionView', b'pageViewController', b'numberOfTabsIn',
+              b'descriptorAtIndex', b'reloadDataWithSelectingIndex',
+              b'tfn_navigationBarAccessoryView', b'viewDidLoad', b'viewDidLayoutSubviews',
+              b'genericViewControllerCollection', b'scrollView', b'pag', b'select',
+              b'initWithAccount', b'contentViewController', b'childViewController',
+              b'tabBarView', b'TabDescriptor',
+          ]
+          with target.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+              base = 0
+              magic = struct.unpack_from('>I',m,0)[0]
+              if magic in (0xcafebabe,0xcafebabf):
+                  n = struct.unpack_from('>I',m,4)[0]
+                  wide = magic == 0xcafebabf
+                  fmt = '>IIQQII' if wide else '>IIIII'
+                  for i in range(n):
+                      arch = struct.unpack_from(fmt,m,8+i*struct.calcsize(fmt))
+                      if arch[0] == 0x100000c:
+                          base = arch[2]
+                          break
+              if struct.unpack_from('<I',m,base)[0] != 0xfeedfacf:
+                  raise SystemExit('Unsupported Mach-O header')
+              ncmds = struct.unpack_from('<I',m,base+16)[0]
+              pos = base+32
+              symtab = None
+              sections = []
+              for i in range(ncmds):
+                  cmd, size = struct.unpack_from('<II',m,pos)
+                  if size < 8 or pos+size > len(m): raise SystemExit('Invalid load command')
+                  if cmd == 2:
+                      symtab = struct.unpack_from('<IIII',m,pos+8)
+                  if cmd == 0x19:
+                      nsects = struct.unpack_from('<I',m,pos+64)[0]
+                      for j in range(nsects):
+                          off = pos+72+80*j
+                          sect,seg,addr,sz,fileoff = struct.unpack_from('<16s16sQQI',m,off)
+                          sections.append((sect.rstrip(b'\x00'),seg.rstrip(b'\x00'),addr,sz,fileoff))
+                  pos += size
+              print('=== TARGETED SYMBOL TABLE ===')
+              if symtab:
+                  symoff,nsyms,stroff,strsize = symtab
+                  print('nsyms:',nsyms,'string bytes:',strsize)
+                  st = base+stroff
+                  en = st+strsize
+                  # Search the string table directly, not the entire demangled
+                  # nm output. Retain exact symbol names and their addresses.
+                  matches = {}
+                  for c in classes:
+                      hits = set()
+                      p = st
+                      while True:
+                          x = m.find(c,p,en)
+                          if x < 0: break
+                          p = x+len(c)
+                          start = m.rfind(b'\x00',max(st,x-1800),x)+1
+                          end = m.find(b'\x00',x,min(en,x+2000))
+                          if start < st or end < 0: continue
+                          name = m[start:end]
+                          if name.startswith(b'_OBJC_') or any(field.lower() in name.lower() for field in fields):
+                              hits.add(name)
+                      print('CLASS',c.decode(),'MATCHES',len(hits))
+                      for name in sorted(hits)[:65]:
+                          print('SYM',name.decode('utf-8','replace'))
+              else:
+                  print('No LC_SYMTAB')
+              print('=== EXACT CLASS AND SELECTOR STRINGS ===')
+              tokens = classes + [
+                  b'selectedTabID',b'setSelectedTabID:',b'currentIndex',
+                  b'reloadDataWithSelectingIndex:',b'tfn_navigationBarAccessoryView',
+                  b'collectionView:didSelectItemAtIndexPath:', b'collectionView:shouldSelectItemAtIndexPath:',
+                  b'numberOfTabsIn:',b'segmentedViewController:descriptorAtIndex:',
+                  b'segmentedViewController:pageViewControllerAtIndex:',
+                  b'genericViewControllerCollectionWithDidSelectContentViewController:at:indexChanged:'
+              ]
+              for token in tokens:
+                  print(('PRESENT ' if m.find(token)>=0 else 'MISSING ')+token.decode())
+              print('=== END EXPLORE INSPECTION ===')
+          PY
 
-          cat > required-selectors.txt <<'EOF'
-          TwitterHomeFeatureImplementation35HomeTimelineContainerViewController
-          numberOfTabsIn:
-          segmentedViewController:descriptorAtIndex:
-          segmentedViewController:pageViewControllerAtIndex:
-          segmentedViewController:shouldSelectViewControllerAtIndex:
-          segmentedViewController:isPrewarmableTabAtIndex:
-          segmentedViewController:isUnreadIndicatorTabAtIndex:
-          segmentedViewController:menuForTabAtIndex:
-          segmentedViewController:tabGroupAtIndex:
-          segmentedViewController:didTapTabAtIndex:
-          segmentedViewController:didLongPressAtIndex:
-          selectTimelineVariant:shouldRefresh:
-          selectFilteredTimelineVariant:shouldRefresh:
-          clearLastSelectedTabIdentifier
-          segmentedViewController
-          currentIndex
-          reloadDataWithSelectingIndex:
-          pinnedTimelinesRepository:didChangeWithPinnedTimelineModels:
-          tfn_navigationBarAccessoryView
-          updatePinnedTimelines:
-          fetchPinnedTimelinesWithThrottleEnabled:
-          EOF
-          sed -i '' 's/^          //' required-selectors.txt
+      - name: Inspect Swift field descriptors for native Explore paging
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import mmap, os, re, struct
+          from pathlib import Path
+          app=Path(os.environ['APP'])
+          targets=(b'GuideContainerViewController',b'URTChromeViewController',b'URTGenericViewControllerCollection',
+                   b'LegacySegmentedViewController',b'LegacySegmentedTabBarView',b'LegacySegmentedTabCell',b'PagingViewController',b'PagingScrollView',b'E88B6FFE6B7C074B9')
+          def inspect(path):
+              with path.open('rb') as f:
+                  if path.stat().st_size<32: return
+                  with mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                      base=0
+                      magic=struct.unpack_from('>I',m,0)[0]
+                      if magic in (0xcafebabe,0xcafebabf):
+                          n=struct.unpack_from('>I',m,4)[0]
+                          fmt='>IIQQII' if magic==0xcafebabf else '>IIIII'
+                          for i in range(min(n,32)):
+                              arch=struct.unpack_from(fmt,m,8+i*struct.calcsize(fmt))
+                              if arch[0]==0x100000c: base=arch[2]; break
+                      if struct.unpack_from('<I',m,base)[0]!=0xfeedfacf: return
+                      ncmd=struct.unpack_from('<I',m,base+16)[0]
+                      pos=base+32
+                      segs=[]; secs={}
+                      for _ in range(ncmd):
+                          cmd,size=struct.unpack_from('<II',m,pos)
+                          if size<8 or pos+size>len(m): return
+                          if cmd==0x19:
+                              vm,vs,fo,fs=struct.unpack_from('<QQQQ',m,pos+24)
+                              segs.append((vm,vm+fs,base+fo))
+                              nsects=struct.unpack_from('<I',m,pos+64)[0]
+                              for i in range(nsects):
+                                  sn,sg,addr,sz,off=struct.unpack_from('<16s16sQQI',m,pos+72+80*i)
+                                  secs[sn.rstrip(b'\0')]=(addr,sz)
+                          pos+=size
+                      def off(va):
+                          for lo,hi,fo in segs:
+                              if lo<=va<hi:
+                                  x=fo+va-lo
+                                  return x if x<len(m) else None
+                          return None
+                      def u32(va):
+                          o=off(va)
+                          return struct.unpack_from('<I',m,o)[0] if o is not None and o+4<=len(m) else None
+                      def rel(va):
+                          o=off(va)
+                          if o is None or o+4>len(m):return None
+                          r=struct.unpack_from('<i',m,o)[0]
+                          return va+r if r else None
+                      def cstr(va):
+                          if va is None:return b''
+                          o=off(va)
+                          if o is None:return b''
+                          end=m.find(b'\0',o,min(o+2048,len(m)))
+                          return m[o:end] if end>=0 else b''
+                      t=secs.get(b'__swift5_types')
+                      if not t:return
+                      addr,size=t
+                      for slot in range(addr,addr+size-3,4):
+                          desc=rel(slot)
+                          if desc is None:continue
+                          name=cstr(rel(desc+8))
+                          if not name or not any(x in name for x in targets):continue
+                          flags=u32(desc)
+                          fields=rel(desc+16)
+                          print('TYPE',str(path.relative_to(app)),name.decode('utf-8','replace'),'kind',flags&31 if flags is not None else None)
+                          if fields is None:continue
+                          fo=off(fields)
+                          if fo is None or fo+16>len(m):continue
+                          kind,recordsize,count=struct.unpack_from('<HHI',m,fo+8)
+                          if recordsize<12 or recordsize>64 or count>1000:continue
+                          print('  superclass',cstr(rel(fields+4)).decode('utf-8','replace'),'fields',count)
+                          for i in range(count):
+                              row=fields+16+i*recordsize
+                              field=cstr(rel(row+8))
+                              typeva=rel(row+4)
+                              mangled=cstr(typeva)
+                              if typeva is not None:
+                                  to=off(typeva)
+                                  if to is not None and to+5<=len(m) and m[to]==1:
+                                      ref=typeva+1+struct.unpack_from('<i',m,to+1)[0]
+                                      print('    DIRECT TYPE:',cstr(rel(ref+8)).decode('utf-8','replace'))
+                              # Type reference strings can contain binary symbolic
+                              # references. Print only safe names, not raw bytes.
+                              print('  FIELD',field.decode('utf-8','replace'), 'type',repr(mangled[:180]))
+          files=[app/'Frameworks/T1Twitter.framework/T1Twitter']
+          for p in (app/'Frameworks').glob('*.framework'):
+              candidate=p/p.stem
+              if candidate.is_file() and candidate not in files:files.append(candidate)
+          for p in files:
+              try:inspect(p)
+              except (ValueError,struct.error,OverflowError) as ex:print('SKIP',p.name,type(ex).__name__)
+          print('=== END SWIFT FIELD DESCRIPTORS ===')
+          PY
 
-          : > selector-matches.txt
-          while IFS= read -r -d '' file; do
-            if file "$file" | grep -q 'Mach-O'; then
-              rel="${file#$APP/}"
-              strings -a "$file" 2>/dev/null | grep -Ff required-selectors.txt | \
-                sed "s#^#${rel}: #" >> selector-matches.txt || true
-            fi
-          done < <(find "$APP" -type f -print0)
-
-          {
-            echo "NeoFreeBird release: $RELEASE_TAG"
-            echo "Official asset: $ASSET_NAME"
-            echo "Twitter app version: $APP_VERSION"
-            echo "Executable: $EXECUTABLE"
-            echo
-            echo "Required selector/token results:"
-          } > selector-report.txt
-
-          missing=0
-          while IFS= read -r token; do
-            if grep -Fq "$token" selector-matches.txt; then
-              echo "PASS  $token" | tee -a selector-report.txt
-            else
-              echo "FAIL  $token" | tee -a selector-report.txt
-              missing=$((missing + 1))
-            fi
-          done < required-selectors.txt
-
-          {
-            echo
-            echo "Matched locations:"
-            sort -u selector-matches.txt
-          } >> selector-report.txt
-
-          # Objective-C metadata is useful for confirming that the Swift Home
-          # container still exposes the data-source methods, not merely that an
-          # unrelated binary contains the same selector text.
-          otool -ov "$MAIN" > objc-metadata.txt 2>/dev/null || true
-          grep -n -E -B 8 -A 120 \
-            'HomeTimelineContainerViewController|numberOfTabsIn:|descriptorAtIndex:|pageViewControllerAtIndex:|reloadDataWithSelectingIndex:' \
-            objc-metadata.txt > home-objc-metadata.txt || true
-
-          cat selector-report.txt
-          if [ "$missing" -ne 0 ]; then
-            echo "Missing $missing required Home selector/token(s)." >&2
-            exit 1
-          fi
-
-      - name: Upload inspection report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: upstream-binary-inspection
-          path: |
-            selector-report.txt
-            selector-matches.txt
-            home-objc-metadata.txt
-          if-no-files-found: warn
+      - name: Check paging selectors in XServiceLibraries
+        timeout-minutes: 1
+        run: |
+          python3 - <<'PY'
+          import os,mmap,re
+          from pathlib import Path
+          p=Path(os.environ['APP'])/'Frameworks/XServiceLibraries.framework/XServiceLibraries'
+          with p.open('rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+              for t in (b'isHorizontalPagingEnabled',b'setHorizontalPagingEnabled:',b'setIsHorizontalPagingEnabled:',b'horizontalPagingEnabled',b'currentIndex',b'reloadDataWithSelectingIndex:',b'pagingVC',b'pagingViewController',b'setSelectedIndex:animated:',b'pagingScrollView',b'collectionView:didSelectItemAtIndexPath:',b'collectionView:shouldSelectItemAtIndexPath:'):
+                  print(('PRESENT ' if m.find(b'\x00'+t+b'\x00')>=0 else 'ABSENT ')+t.decode())
+          PY
